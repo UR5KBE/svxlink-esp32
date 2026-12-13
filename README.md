@@ -6,9 +6,9 @@ Open-source ESP-IDF firmware project for an ESP32-WROOM-32S radio node using an 
 
 ## Status
 
-**Development firmware:** the repository now contains an ESP32 SvxReflector v2 client,
-Opus uplink/downlink, SA818/SA868 control, PTT control, and a browser configuration
-interface. Hardware audio and reflector compatibility still require live field testing.
+**Recovery firmware status:** the first build starts an `SVXLink-ESP32`
+configuration AP and web interface. Radio and reflector startup are temporarily
+disabled until the boot-loop hardware issue is resolved with live field testing.
 
 The planned first target is a SvxReflector v2 node using login/password authentication and Opus audio:
 

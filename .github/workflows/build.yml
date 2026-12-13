@@ -47,6 +47,7 @@ jobs:
           cp build/bootloader/bootloader.bin github-pages/firmware/bootloader.bin
           cp build/partition_table/partition-table.bin github-pages/firmware/partition-table.bin
           cp build/svxlink_esp32.bin github-pages/firmware/svxlink_esp32.bin
+          cp build/ota_data_initial.bin github-pages/firmware/ota_data_initial.bin
           cat > github-pages/manifest.json <<'EOF'
           {
             "name": "SVXLink ESP32",
@@ -58,7 +59,8 @@ jobs:
                 "parts": [
                   {"path": "./firmware/bootloader.bin", "offset": "0x1000"},
                   {"path": "./firmware/partition-table.bin", "offset": "0x8000"},
-                  {"path": "./firmware/svxlink_esp32.bin", "offset": "0x10000"}
+                  {"path": "./firmware/svxlink_esp32.bin", "offset": "0x10000"},
+                  {"path": "./firmware/ota_data_initial.bin", "offset": "0x3f0000"}
                 ]
               }
             ]
