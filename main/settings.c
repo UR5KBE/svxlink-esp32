@@ -116,12 +116,9 @@ static void make_device_id(void)
 static void ensure_ap_credentials(void)
 {
     if (s_cfg.ap_ssid[0] == '\0') {
-        str_copy(s_cfg.ap_ssid, sizeof(s_cfg.ap_ssid), s_ap_ssid);
+        str_copy(s_cfg.ap_ssid, sizeof(s_cfg.ap_ssid), "OpenSVX");
     }
-    if (strlen(s_cfg.ap_pass) < 8) {
-        snprintf(s_cfg.ap_pass, sizeof(s_cfg.ap_pass), "opensvx-%04X",
-                 (unsigned)(esp_random() & 0xFFFF));
-    }
+    str_copy(s_cfg.ap_pass, sizeof(s_cfg.ap_pass), "OpenSvx1");
     str_copy(s_ap_ssid, sizeof(s_ap_ssid), s_cfg.ap_ssid);
     str_copy(s_ap_pass, sizeof(s_ap_pass), s_cfg.ap_pass);
 }

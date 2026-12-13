@@ -55,8 +55,43 @@ void app_main(void)
     }
     ota_init();
 
-    ESP_LOGW(TAG, "Isolation mode: SA818, PTT, audio and reflector disabled");
+    const osvx_board_t *board = settings_board();
+    ESP_LOGI(TAG, "board profile: %s (%s), audio=%s", board->name,
+             board->variant,
+             board->audio == OSVX_AUDIO_I2S ? "I2S" :
+             board->audio == OSVX_AUDIO_DAC_ADC ? "DAC/ADC" : "none");
+
+    if (ptt_init(board) != ESP_OK) {
+        ESP_LOGW(TAG, "PTT setup incomplete");
+    }
+
+    if (display_init() == ESP_OK) {
+        display_start();
+    }
+
+    if (board->trx_tx >= 0 && board->trx_rx >= 0) {
+        if (sa818_init(board) == ESP_OK) {
+            sa818_apply();
+        }
+    } else {
+        ESP_LOGW(TAG, "no SA818 UART configured for this profile");
+    }
+
+    if (audio_init(board) == ESP_OK) {
+        reflector_set_rx_cb(audio_play_opus, NULL);
+        if (audio_start() != ESP_OK) {
+            ESP_LOGE(TAG, "cannot start audio tasks");
+        }
+    } else {
+        ESP_LOGW(TAG, "audio unavailable, running control-only");
+    }
+
     wifi_mgr_init();
+
+    reflector_init();
+    reflector_set_rx_cb(audio_play_opus, NULL);
+    reflector_connect();
+
     web_server_start();
     cli_init();
 
