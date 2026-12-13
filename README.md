@@ -44,6 +44,8 @@ The node web interface accepts a raw `svxlink_esp32.bin` file at
 
 GitHub Pages can flash a new board directly with a compatible browser:
 
+**[Open the SVXLink ESP32 browser flasher](https://ruslankozodoy-debug.github.io/svxlink-esp32/)**
+
 1. Open the repository's GitHub Pages flash page.
 2. Connect the ESP32 over USB.
 3. Select **Connect and flash**.
