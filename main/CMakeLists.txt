@@ -1,5 +1,36 @@
 idf_component_register(
-    SRCS "main.c"
-    INCLUDE_DIRS "."
-    REQUIRES svx_config svx_network svx_reflector svx_radio svx_web
+    SRCS
+        "app_main.c"
+        "board.c"
+        "settings.c"
+        "wifi_mgr.c"
+        "ptt.c"
+        "sa818.c"
+        "opus_codec.c"
+        "audio.c"
+        "reflector.c"
+        "web_server.c"
+        "ota.c"
+        "dtmf.c"
+        "display.c"
+        "font5x7.c"
+        "cli.c"
+    INCLUDE_DIRS "include"
+    EMBED_FILES
+        "web/index.html"
+        "web/app.js"
+        "web/style.css"
+    REQUIRES
+        nvs_flash
+        esp_wifi
+        esp_netif
+        esp_http_server
+        esp_timer
+        driver
+        esp_adc
+        console
+        app_update
+        mbedtls
+        json
+        esp-opus
 )

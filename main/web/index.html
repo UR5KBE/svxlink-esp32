@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenSVX</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<div id="login" class="login hidden">
+  <form id="login-form" autocomplete="on">
+    <h1>OpenSVX</h1>
+    <p class="muted">Вхід до панелі керування</p>
+    <label>Користувач
+      <input id="login-user" value="admin" autocomplete="username">
+    </label>
+    <label>Пароль
+      <input id="login-pass" type="password" autocomplete="current-password">
+    </label>
+    <button type="submit">Увійти</button>
+    <p id="login-error" class="error"></p>
+  </form>
+</div>
+
+<div id="app" class="hidden">
+  <header>
+    <div class="brand">OpenSVX <span id="version" class="muted"></span></div>
+    <nav>
+      <button class="tab active" data-tab="status">Статус</button>
+      <button class="tab" data-tab="config">Налаштування</button>
+      <button class="tab" data-tab="update">Оновлення</button>
+      <button class="tab" data-tab="account">Доступ</button>
+      <button id="logout" class="tab danger">Вийти</button>
+    </nav>
+  </header>
+
+  <main>
+    <section id="tab-status">
+      <div class="cards">
+        <article class="card">
+          <h2>Трансивер</h2>
+          <dl>
+            <dt>Позивний</dt><dd id="st-callsign">—</dd>
+            <dt>Рефлектор</dt><dd id="st-reflector">—</dd>
+            <dt>Стан</dt><dd id="st-state">—</dd>
+            <dt>ТГ</dt><dd id="st-tg">—</dd>
+            <dt>Вузлів</dt><dd id="st-nodes">—</dd>
+            <dt>Хто говорить</dt><dd id="st-talker">—</dd>
+          </dl>
+        </article>
+        <article class="card">
+          <h2>Мережа</h2>
+          <dl>
+            <dt>Wi-Fi</dt><dd id="st-wifi">—</dd>
+            <dt>SSID</dt><dd id="st-ssid">—</dd>
+            <dt>IP</dt><dd id="st-ip">—</dd>
+            <dt>Сигнал</dt><dd id="st-rssi">—</dd>
+            <dt>Плата</dt><dd id="st-board">—</dd>
+            <dt>SA818</dt><dd id="st-sa818">—</dd>
+          </dl>
+        </article>
+        <article class="card">
+          <h2>Система</h2>
+          <dl>
+            <dt>Час роботи</dt><dd id="st-uptime">—</dd>
+            <dt>Вільна пам'ять</dt><dd id="st-heap">—</dd>
+            <dt>Прошивка</dt><dd id="st-fw">—</dd>
+          </dl>
+          <div class="row">
+            <button id="btn-reboot" class="danger">Перезавантажити</button>
+          </div>
+        </article>
+      </div>
+      <p id="default-pass-warn" class="warn hidden">
+        Використовується стандартний пароль. Змініть його на вкладці «Доступ».
+      </p>
+    </section>
+
+    <section id="tab-config" class="hidden">
+      <form id="config-form">
+        <fieldset>
+          <legend>Загальне</legend>
+          <label>Плата
+            <select id="cfg-board"></select>
+          </label>
+          <label>Позивний
+            <input id="cfg-callsign" maxlength="15" placeholder="UR0XXX">
+          </label>
+          <label>Ключ авторизації
+            <input id="cfg-auth-key" type="password" autocomplete="new-password">
+          </label>
+          <label>Сервер
+            <input id="cfg-server" placeholder="svxref.example.org">
+          </label>
+          <label>Порт
+            <input id="cfg-port" type="number" min="1" max="65535">
+          </label>
+          <label>ТГ за замовчуванням
+            <input id="cfg-tg" type="number" min="1">
+          </label>
+          <label>Моніторинг (через кому)
+            <input id="cfg-monitor" placeholder="1, 2, 3">
+          </label>
+          <label>Назва вузла
+            <input id="cfg-node-name" maxlength="31">
+          </label>
+          <label>QTH
+            <input id="cfg-qth" maxlength="31">
+          </label>
+        </fieldset>
+
+        <fieldset>
+          <legend>Wi-Fi</legend>
+          <label>SSID
+            <input id="cfg-wifi-ssid" maxlength="32">
+          </label>
+          <label>Пароль
+            <input id="cfg-wifi-pass" type="password" autocomplete="new-password">
+          </label>
+          <label class="check">
+            <input id="cfg-ap-fallback" type="checkbox">
+            Резервна точка доступу, якщо Wi-Fi недоступний
+          </label>
+          <label>AP SSID
+            <input id="cfg-ap-ssid" maxlength="32">
+          </label>
+          <label>AP пароль
+            <input id="cfg-ap-pass" type="password" autocomplete="new-password">
+          </label>
+        </fieldset>
+
+        <fieldset>
+          <legend>SA818 / SA868</legend>
+          <label>Частота прийому, МГц
+            <input id="cfg-rx" type="number" step="0.0001" min="100" max="600">
+          </label>
+          <label>Частота передачі, МГц
+            <input id="cfg-tx" type="number" step="0.0001" min="100" max="600">
+          </label>
+          <label>Смуга
+            <select id="cfg-bw">
+              <option value="0">12.5 кГц</option>
+              <option value="1">25 кГц</option>
+            </select>
+          </label>
+          <label>Шумозаглушення (0-8)
+            <input id="cfg-squelch" type="number" min="0" max="8">
+          </label>
+          <label>CTCSS передача (індекс)
+            <input id="cfg-ctcss-tx" type="number" min="0">
+          </label>
+          <label>CTCSS прийом (індекс)
+            <input id="cfg-ctcss-rx" type="number" min="0">
+          </label>
+          <label>Гучність (0-100)
+            <input id="cfg-volume" type="number" min="0" max="100">
+          </label>
+          <label class="check">
+            <input id="cfg-dtmf" type="checkbox">
+            Керування ТГ з DTMF
+          </label>
+        </fieldset>
+
+        <fieldset>
+          <legend>Дисплей</legend>
+          <label>Тип
+            <select id="cfg-disp-type">
+              <option value="0">Немає</option>
+              <option value="1">ILI9341</option>
+              <option value="2">ST7735</option>
+            </select>
+          </label>
+          <label>SCK
+            <input id="cfg-disp-sck" type="number" min="-1" max="48">
+          </label>
+          <label>MOSI
+            <input id="cfg-disp-mosi" type="number" min="-1" max="48">
+          </label>
+          <label>DC
+            <input id="cfg-disp-dc" type="number" min="-1" max="48">
+          </label>
+          <label>CS
+            <input id="cfg-disp-cs" type="number" min="-1" max="48">
+          </label>
+          <label>RST
+            <input id="cfg-disp-rst" type="number" min="-1" max="48">
+          </label>
+          <label>Підсвітка
+            <input id="cfg-disp-bl" type="number" min="-1" max="48">
+          </label>
+          <label>Ширина
+            <input id="cfg-disp-w" type="number" min="64" max="480">
+          </label>
+          <label>Висота
+            <input id="cfg-disp-h" type="number" min="64" max="480">
+          </label>
+        </fieldset>
+
+        <div class="actions">
+          <button type="submit">Зберегти</button>
+          <button type="button" id="btn-reload-config" class="ghost">Скинути зміни</button>
+          <span id="config-msg" class="muted"></span>
+        </div>
+      </form>
+    </section>
+
+    <section id="tab-update" class="hidden">
+      <article class="card">
+        <h2>Оновлення прошивки</h2>
+        <p class="muted">
+          Завантажте файл <code>opensvx.bin</code>, зібраний для цієї плати.
+          Пристрій перезавантажиться автоматично.
+        </p>
+        <input id="ota-file" type="file" accept=".bin">
+        <div class="row">
+          <button id="btn-ota">Завантажити</button>
+        </div>
+        <progress id="ota-progress" max="100" value="0" class="hidden"></progress>
+        <p id="ota-msg" class="muted"></p>
+      </article>
+    </section>
+
+    <section id="tab-account" class="hidden">
+      <form id="password-form">
+        <fieldset>
+          <legend>Зміна пароля</legend>
+          <label>Користувач
+            <input id="pw-user" value="admin" autocomplete="username">
+          </label>
+          <label>Новий пароль
+            <input id="pw-pass" type="password" autocomplete="new-password" minlength="6">
+          </label>
+          <label>Повторіть пароль
+            <input id="pw-pass2" type="password" autocomplete="new-password" minlength="6">
+          </label>
+          <div class="actions">
+            <button type="submit">Змінити</button>
+            <span id="pw-msg" class="muted"></span>
+          </div>
+        </fieldset>
+      </form>
+    </section>
+  </main>
+
+  <footer class="muted">
+    OpenSVX — відкрита прошивка для SvxReflector на ESP32.
+  </footer>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>

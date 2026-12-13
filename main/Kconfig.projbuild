@@ -1,0 +1,17 @@
+menu "OpenSVX"
+
+    config OSVX_DEFAULT_BOARD
+        string "Default board profile"
+        default "kv4p_v1"
+        help
+            Board profile used on first boot when the configuration asks for
+            "auto" and hardware detection is inconclusive.
+
+            Known profiles: esp32dr_simple, kv4p_v1 (also 1.7 / 1.7b),
+            kv4p_v2_0c, kv4p_v2_0d, generic.
+
+    config OSVX_AP_FALLBACK_SECONDS
+        int "Seconds without Wi-Fi before starting fallback AP"
+        default 30
+
+endmenu

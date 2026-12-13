@@ -15,11 +15,22 @@ static const char *TAG = "svxlink_esp32";
 
 void app_main(void)
 {
-    ESP_LOGI(TAG, "BOOT TEST: firmware started");
-    ESP_LOGI(TAG, "BOOT TEST: Wi-Fi, radio, web and reflector are disabled");
+    ESP_LOGI(TAG, "Recovery Wi-Fi/web firmware starting");
 
-    for (uint32_t counter = 1;; ++counter) {
-        ESP_LOGI(TAG, "BOOT TEST: heartbeat %lu", (unsigned long)counter);
-        vTaskDelay(pdMS_TO_TICKS(1000));
+    if (nvs_flash_init() != ESP_OK) {
+        esp_err_t erase_result = nvs_flash_erase();
+        ESP_LOGW(TAG, "NVS init failed, erase=%s",
+                 esp_err_to_name(erase_result));
+        nvs_flash_init();
     }
+
+    svx_config_t config;
+    svx_config_load(&config);
+
+    if (!svx_network_start_ap("SVXLink-ESP32")) {
+        ESP_LOGE(TAG, "Cannot start configuration AP");
+    }
+
+    svx_web_start();
+    ESP_LOGI(TAG, "Recovery AP and web server started");
 }

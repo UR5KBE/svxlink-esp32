@@ -27,7 +27,7 @@ jobs:
         run: |
           . "$IDF_PATH/export.sh"
           idf.py set-target esp32
-      - name: Build firmware scaffold
+      - name: Build OpenSVX firmware
         run: |
           . "$IDF_PATH/export.sh"
           idf.py set-target esp32
@@ -35,8 +35,8 @@ jobs:
       - name: Upload firmware scaffold
         uses: actions/upload-artifact@v4
         with:
-          name: svxlink-esp32-firmware
-          path: build/svxlink_esp32.bin
+          name: opensvx-esp32-firmware
+          path: build/opensvx.bin
           if-no-files-found: error
           retention-days: 14
       - name: Prepare GitHub Pages flash site
@@ -46,11 +46,11 @@ jobs:
           cp docs/index.html github-pages/index.html
           cp build/bootloader/bootloader.bin github-pages/firmware/bootloader.bin
           cp build/partition_table/partition-table.bin github-pages/firmware/partition-table.bin
-          cp build/svxlink_esp32.bin github-pages/firmware/svxlink_esp32.bin
+          cp build/opensvx.bin github-pages/firmware/opensvx.bin
           cp build/ota_data_initial.bin github-pages/firmware/ota_data_initial.bin
           cat > github-pages/manifest.json <<'EOF'
           {
-            "name": "SVXLink ESP32",
+            "name": "OpenSVX ESP32",
             "version": "development",
             "new_install_prompt_erase": true,
             "builds": [
@@ -59,8 +59,8 @@ jobs:
                 "parts": [
                   {"path": "./firmware/bootloader.bin", "offset": "0x1000"},
                   {"path": "./firmware/partition-table.bin", "offset": "0x8000"},
-                  {"path": "./firmware/svxlink_esp32.bin", "offset": "0x10000"},
-                  {"path": "./firmware/ota_data_initial.bin", "offset": "0x3f0000"}
+                  {"path": "./firmware/opensvx.bin", "offset": "0x10000"},
+                  {"path": "./firmware/ota_data_initial.bin", "offset": "0xd000"}
                 ]
               }
             ]

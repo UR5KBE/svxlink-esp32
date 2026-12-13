@@ -1,80 +1,98 @@
-# svxlink-esp32
+# OpenSVX — відкритий SvxReflector-клієнт для ESP32
 
-## [Flash firmware from browser](https://ruslankozodoy-debug.github.io/svxlink-esp32/)
+**OpenSVX** — це відкрита (clean-room) реалізація клієнта **SvxReflector** для
+ESP32, призначена для радіоаматорів. Проєкт не містить коду з пропрієтарних
+прошивок: протокол і поведінка реалізовані за публічною документацією
+відкритого проєкту [SvxLink](https://www.svxlink.org/) та шляхом
+black-box спостережень.
 
-Open-source ESP-IDF firmware project for an ESP32-WROOM-32S radio node using an SA818/SA868 module. The intended target is the K4VP HT v1.7b wiring shown in the supplied schematic.
+> **Чому не «копія»?** Прошивка `svxlink_esp32.bin` (© UT3FT) розповсюджується
+> без вихідного коду. Копіювати її машинний код у відкритий проєкт не можна —
+> це порушує авторське право. Ідеї, формат протоколу та поведінка не є
+> об'єктом авторського права, тому їх можна реалізувати самостійно. Деталі —
+> у [`docs/CLEANROOM.md`](docs/CLEANROOM.md).
 
-## Status
+## Можливості (v0.1)
 
-**Recovery firmware status:** the first build starts an `SVXLink-ESP32`
-configuration AP and web interface. Radio and reflector startup are temporarily
-disabled until the boot-loop hardware issue is resolved with live field testing.
+- **SvxReflector protocol v2** (TCP-контроль + UDP/Opus-аудіо):
+  - версія протоколу, авторизація HMAC-SHA1 за викликом;
+  - вибір TG, моніторинг TG, heartbeat;
+  - автоматичне перепідключення з backoff;
+  - Opus 48 кГц, моно, 20 мс кадри.
+- **Універсальна конфігурація плат** (таблиця профілів + override через NVS/web).
+- **SA818 / SA868** трансивер по UART (AT-команди).
+- **Web UI + REST API** з авторизацією (cookie, PBKDF2-HMAC-SHA256).
+- **OTA** через web (перевірка ESP-IDF image, rollback).
+- **DTMF**-керування (детектор Goertzel) і сигнали (Roger, CTCSS).
+- **Дисплей** ILI9341 / ST7735 (SPI).
+- **UART CLI** для діагностики.
+- **Recovery AP** (BOOT/GPIO0) для відновлення доступу.
 
-The planned first target is a SvxReflector v2 node using login/password authentication and Opus audio:
+## Швидкий старт
 
-- Wi-Fi network connection
-- Reflector control connection and authentication
-- Opus audio uplink/downlink
-- SA818/SA868 UART setup
-- Audio routing between the radio module and ESP32
-- PTT control with transmit disabled by default and bounded transmit duration
+```bash
+# 1. ESP-IDF v5.2+ (інструкція: docs/BUILD.md)
+. $IDF_PATH/export.sh
 
-The firmware provides:
-
-- Wi-Fi station mode with an open `SVXLink-ESP32` configuration AP when no SSID is saved
-- HTTP configuration UI at `http://<device-ip>/` or `http://192.168.4.1/`
-- SvxReflector v2 login/password authentication with HMAC-SHA1
-- TCP control messages and UDP v2 audio packets
-- Opus 16 kHz mono encode/decode
-- SA818/SA868 UART setup
-- ADC/DAC analog audio bridge
-- PTT GPIO control
-- Configurable GPIO, frequency, CTCSS, talk group, volume, and bitrate
-
-## Hardware
-
-The supplied diagram shows an ESP32-WROOM-32S and an SA818/SA868 module with analog audio conditioning and a transistor PTT stage. GPIO assignments and the audio sampling method must be verified against the actual K4VP HT v1.7b board before a firmware release.
-
-Default K4VP HT v1.7/v1.7b GPIO values are: PTT 18, SQL 32, UART TX/RX 17/16,
-power-down 19, DAC TX 25, and ADC RX 34. All values can be changed in the web interface before the node
-is restarted.
-
-## Firmware updates
-
-The node web interface accepts a raw `svxlink_esp32.bin` file at
-`/api/ota`. The firmware partition table contains two OTA slots.
-
-GitHub Pages can flash a new board directly with a compatible browser:
-
-**[Open the SVXLink ESP32 browser flasher](https://ruslankozodoy-debug.github.io/svxlink-esp32/)**
-
-1. Open the repository's GitHub Pages flash page.
-2. Connect the ESP32 over USB.
-3. Select **Connect and flash**.
-
-## Build and CI
-
-GitHub Actions runs the portable protocol tests and builds the ESP32 firmware
-with ESP-IDF 5.3.2 on pushes to `main`, pull requests, or manual dispatch.
-successful runs publish `svxlink-esp32-firmware` for 14 days.
-
-Run the portable tests locally (no ESP-IDF required) with:
-
-```sh
-sh tests/run-native.sh
-```
-
-Build locally with ESP-IDF 5.3.2:
-
-```sh
-. "$HOME/esp/esp-idf/export.sh"
+# 2. Збірка
+cd opensvx
 idf.py set-target esp32
 idf.py build
+
+# 3. Прошивка
+idf.py -p /dev/ttyUSB0 flash monitor
 ```
 
-The attached `svxlink_esp32.bin` is a prebuilt ESP-IDF image, not source code;
-it is not included in this repository.
+Після першого запуску пароль веб-доступу генерується випадково й **один раз**
+друкується в serial-лог (шукайте `web password`). Змініть його після входу.
 
-## License
+## Структура
 
-MIT. See [LICENSE](LICENSE).
+```
+main/
+  app_main.c        — ініціалізація та життєвий цикл
+  board.c           — профілі плат і GPIO
+  settings.c        — конфігурація (NVS + JSON)
+  wifi_mgr.c        — Wi-Fi STA/AP, scan, SNTP
+  ptt.c             — PTT, SQL, LED
+  sa818.c           — SA818/SA868 UART-драйвер
+  audio.c           — I2S + черги Opus
+  opus_codec.c      — обгортка Opus
+  reflector.c       — SvxReflector v2 клієнт
+  web_server.c      — HTTP API + вбудований UI
+  ota.c             — OTA
+  dtmf.c            — DTMF-детектор і команди
+  display.c         — ILI9341/ST7735
+  cli.c             — UART CLI
+docs/               — протокол, архітектура, clean-room, збірка
+tools/              — mock-рефлектор і генератор web-асетів
+```
+
+## Документація
+
+- [`docs/PROTOCOL.md`](docs/PROTOCOL.md) — формат SvxReflector v2.
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — будова прошивки.
+- [`docs/CLEANROOM.md`](docs/CLEANROOM.md) — як забезпечена юридична чистота.
+- [`docs/BOARD_PROFILES.md`](docs/BOARD_PROFILES.md) — GPIO та профілі плат.
+- [`docs/BUILD.md`](docs/BUILD.md) — збірка й прошивка.
+- [`docs/LICENSING.md`](docs/LICENSING.md) — вибір ліцензії (TBD).
+
+## Статус
+
+Це **фундамент v0.1**: архітектура, протокол і основні модулі. Частина
+апаратних деталей (I2S/дисплей на конкретній платі) потребує перевірки на
+реальному залізі. Див. `TODO` у коді та [`CHANGELOG.md`](CHANGELOG.md).
+
+## Прошивка через браузер
+
+**[OpenSVX: Flash firmware from browser](https://ruslankozodoy-debug.github.io/svxlink-esp32/)**
+
+## Ліцензія
+
+Проєкт розповсюджується за ліцензією MIT. Див. [`LICENSE`](LICENSE).
+
+## Подяки
+
+- [SvxLink / SvxReflector](https://github.com/sm0svx/svxlink) — відкритий
+  проєкт, чия документація й протокол зробили цю роботу можливою.
+- Спільноті радіоаматорів за тестування та зворотний зв'язок.
