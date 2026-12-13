@@ -89,6 +89,7 @@ static esp_err_t config_get_handler(httpd_req_t *req)
              "\"frequency_mhz\":%.3f,\"rx_ctcss\":%u,\"tx_ctcss\":%u,"
              "\"volume\":%u,\"ptt_gpio\":%d,\"uart_tx_gpio\":%d,"
              "\"uart_rx_gpio\":%d,\"audio_tx_dac_gpio\":%d,"
+             "\"sql_gpio\":%d,\"pd_gpio\":%d,\"hl_gpio\":%d,"
              "\"audio_rx_adc_gpio\":%d,\"opus_bitrate\":%u}",
              web_config.ssid,
              web_config.reflector_host,
@@ -103,6 +104,9 @@ static esp_err_t config_get_handler(httpd_req_t *req)
              web_config.uart_tx_gpio,
              web_config.uart_rx_gpio,
              web_config.audio_tx_dac_gpio,
+             web_config.sql_gpio,
+             web_config.pd_gpio,
+             web_config.hl_gpio,
              web_config.audio_rx_adc_gpio,
              web_config.opus_bitrate);
     httpd_resp_set_type(req, "application/json");
@@ -146,6 +150,15 @@ static esp_err_t config_post_handler(httpd_req_t *req)
     }
     if (get_param(body, "ptt_gpio", value, sizeof(value))) {
         web_config.ptt_gpio = (int)strtol(value, NULL, 10);
+    }
+    if (get_param(body, "sql_gpio", value, sizeof(value))) {
+        web_config.sql_gpio = (int)strtol(value, NULL, 10);
+    }
+    if (get_param(body, "pd_gpio", value, sizeof(value))) {
+        web_config.pd_gpio = (int)strtol(value, NULL, 10);
+    }
+    if (get_param(body, "hl_gpio", value, sizeof(value))) {
+        web_config.hl_gpio = (int)strtol(value, NULL, 10);
     }
     if (get_param(body, "uart_tx_gpio", value, sizeof(value))) {
         web_config.uart_tx_gpio = (int)strtol(value, NULL, 10);
@@ -274,6 +287,9 @@ static esp_err_t root_handler(httpd_req_t *req)
         "<label>Volume 0-8<input name=volume type=number min=0 max=8></label></fieldset>"
         "<fieldset><legend>GPIO and audio</legend>"
         "<label>PTT GPIO<input name=ptt_gpio type=number></label>"
+        "<label>Squelch GPIO<input name=sql_gpio type=number></label>"
+        "<label>Power-down GPIO<input name=pd_gpio type=number></label>"
+        "<label>High-low GPIO<input name=hl_gpio type=number></label>"
         "<label>UART TX GPIO<input name=uart_tx_gpio type=number></label>"
         "<label>UART RX GPIO<input name=uart_rx_gpio type=number></label>"
         "<label>Audio TX DAC GPIO<input name=audio_tx_dac_gpio type=number></label>"

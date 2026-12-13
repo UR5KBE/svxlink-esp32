@@ -35,8 +35,8 @@ The firmware provides:
 
 The supplied diagram shows an ESP32-WROOM-32S and an SA818/SA868 module with analog audio conditioning and a transistor PTT stage. GPIO assignments and the audio sampling method must be verified against the actual K4VP HT v1.7b board before a firmware release.
 
-Default GPIO values are: PTT 27, UART TX 17, UART RX 16, DAC TX 25,
-and ADC RX 34. All values can be changed in the web interface before the node
+Default K4VP HT v1.7/v1.7b GPIO values are: PTT 18, SQL 32, UART TX/RX 17/16,
+power-down 19, DAC TX 25, and ADC RX 34. All values can be changed in the web interface before the node
 is restarted.
 
 ## Firmware updates

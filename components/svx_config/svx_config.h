@@ -20,6 +20,9 @@ typedef struct {
     uint8_t tx_ctcss;
     uint8_t volume;
     int ptt_gpio;
+    int sql_gpio;
+    int pd_gpio;
+    int hl_gpio;
     int uart_tx_gpio;
     int uart_rx_gpio;
     int audio_tx_dac_gpio;

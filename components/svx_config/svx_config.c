@@ -17,7 +17,10 @@ void svx_config_defaults(svx_config_t *config)
     strlcpy(config->sa818_model, "SA818", sizeof(config->sa818_model));
     config->frequency_mhz = 145.100;
     config->volume = 4;
-    config->ptt_gpio = 27;
+    config->ptt_gpio = 18;
+    config->sql_gpio = 32;
+    config->pd_gpio = 19;
+    config->hl_gpio = -1;
     config->uart_tx_gpio = 17;
     config->uart_rx_gpio = 16;
     config->audio_tx_dac_gpio = 25;
@@ -60,6 +63,9 @@ bool svx_config_load(svx_config_t *config)
     LOAD_U8("tx_ctcss", config->tx_ctcss);
     LOAD_U8("volume", config->volume);
     LOAD_I32("ptt_gpio", config->ptt_gpio);
+    LOAD_I32("sql_gpio", config->sql_gpio);
+    LOAD_I32("pd_gpio", config->pd_gpio);
+    LOAD_I32("hl_gpio", config->hl_gpio);
     LOAD_I32("uart_tx_gpio", config->uart_tx_gpio);
     LOAD_I32("uart_rx_gpio", config->uart_rx_gpio);
     LOAD_I32("audio_tx_dac_gpio", config->audio_tx_dac_gpio);
@@ -101,6 +107,9 @@ bool svx_config_save(const svx_config_t *config)
     ok &= nvs_set_u8(handle, "tx_ctcss", config->tx_ctcss) == ESP_OK;
     ok &= nvs_set_u8(handle, "volume", config->volume) == ESP_OK;
     ok &= nvs_set_i32(handle, "ptt_gpio", config->ptt_gpio) == ESP_OK;
+    ok &= nvs_set_i32(handle, "sql_gpio", config->sql_gpio) == ESP_OK;
+    ok &= nvs_set_i32(handle, "pd_gpio", config->pd_gpio) == ESP_OK;
+    ok &= nvs_set_i32(handle, "hl_gpio", config->hl_gpio) == ESP_OK;
     ok &= nvs_set_i32(handle, "uart_tx_gpio", config->uart_tx_gpio) == ESP_OK;
     ok &= nvs_set_i32(handle, "uart_rx_gpio", config->uart_rx_gpio) == ESP_OK;
     ok &= nvs_set_i32(handle, "audio_tx_dac_gpio", config->audio_tx_dac_gpio) == ESP_OK;
