@@ -199,16 +199,13 @@ static void auth_init(void)
                 nvs_get_blob(h, "hash", hash, &hl) == ESP_OK;
 
     if (!have) {
-        char pass[11];
-        gen_password(pass, sizeof(pass));
-        auth_store(h, "admin", pass, false);
+        auth_store(h, "admin", "OpenSvx1", false);
         ESP_LOGW(TAG, "=================================================");
         ESP_LOGW(TAG, " OpenSVX first start");
         ESP_LOGW(TAG, " Web UI user: admin");
-        ESP_LOGW(TAG, " Web UI pass: %s", pass);
+        ESP_LOGW(TAG, " Web UI pass: OpenSvx1");
         ESP_LOGW(TAG, " Change it after the first login.");
         ESP_LOGW(TAG, "=================================================");
-        memset(pass, 0, sizeof(pass));
     }
 
     uint8_t changed = 0;
