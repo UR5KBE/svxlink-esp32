@@ -393,6 +393,7 @@ static esp_err_t h_config_post(httpd_req_t *req)
                   old.port != cfg->port ||
                   strcmp(old.wifi_ssid, cfg->wifi_ssid) != 0 ||
                   strcmp(old.wifi_pass, cfg->wifi_pass) != 0 ||
+                  memcmp(old.gpio, cfg->gpio, sizeof(old.gpio)) != 0 ||
                   old.trx_rx_hz != cfg->trx_rx_hz ||
                   old.trx_tx_hz != cfg->trx_tx_hz ||
                   old.trx_bw != cfg->trx_bw ||

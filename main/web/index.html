@@ -116,7 +116,11 @@
             <input id="cfg-wifi-ssid" maxlength="32">
           </label>
           <label>Пароль
-            <input id="cfg-wifi-pass" type="password" autocomplete="new-password">
+            <input id="cfg-wifi-pass" type="password" autocomplete="new-password" maxlength="63">
+          </label>
+          <label class="check">
+            <input id="cfg-wifi-open" type="checkbox">
+            Відкрита мережа (без пароля)
           </label>
           <label class="check">
             <input id="cfg-ap-fallback" type="checkbox">
@@ -127,6 +131,84 @@
           </label>
           <label>AP пароль
             <input id="cfg-ap-pass" type="password" autocomplete="new-password">
+          </label>
+        </fieldset>
+
+        <fieldset>
+          <legend>GPIO плати</legend>
+          <p class="field-hint">
+            «Профіль плати» залишає стандартний пін. Зміни застосовуються після перезапуску.
+            GPIO 6–11 зарезервовані для flash; GPIO 34–39 — тільки входи.
+            Перевірте сумісність вибору з платою.
+          </p>
+          <label>PTT — керування передачею
+            <select id="gpio-ptt"></select>
+          </label>
+          <label>SQL — стан прийому
+            <select id="gpio-sql"></select>
+          </label>
+          <label>Індикатор RX
+            <select id="gpio-rx_led"></select>
+          </label>
+          <label>Індикатор TX
+            <select id="gpio-tx_led"></select>
+          </label>
+          <label>I2S BCK
+            <select id="gpio-i2s_bck"></select>
+          </label>
+          <label>I2S WS
+            <select id="gpio-i2s_ws"></select>
+          </label>
+          <label>I2S DOUT
+            <select id="gpio-i2s_dout"></select>
+          </label>
+          <label>I2S DIN
+            <select id="gpio-i2s_din"></select>
+          </label>
+          <label>I2S MCLK
+            <select id="gpio-i2s_mclk"></select>
+          </label>
+          <label>I2C SDA
+            <select id="gpio-i2c_sda"></select>
+          </label>
+          <label>I2C SCL
+            <select id="gpio-i2c_scl"></select>
+          </label>
+          <label>UART TX до SA818/SA868
+            <select id="gpio-trx_tx"></select>
+          </label>
+          <label>UART RX від SA818/SA868
+            <select id="gpio-trx_rx"></select>
+          </label>
+          <label>Перемикання потужності H/L
+            <select id="gpio-trx_hl"></select>
+          </label>
+          <label>Power-down радіомодуля
+            <select id="gpio-trx_pd"></select>
+          </label>
+          <label>BOOT
+            <select id="gpio-boot"></select>
+          </label>
+          <label>Аудіовихід DAC
+            <select id="gpio-dac_out"></select>
+          </label>
+          <label>Аудіовхід ADC
+            <select id="gpio-adc_in"></select>
+          </label>
+          <label>Фізична кнопка PTT 1
+            <select id="gpio-phys_ptt1"></select>
+          </label>
+          <label>Фізична кнопка PTT 2
+            <select id="gpio-phys_ptt2"></select>
+          </label>
+          <label>Світлодіоди адресного типу
+            <select id="gpio-pixels"></select>
+          </label>
+          <label>Визначення ревізії плати 0
+            <select id="gpio-hw_ver0"></select>
+          </label>
+          <label>Визначення ревізії плати 1
+            <select id="gpio-hw_ver1"></select>
           </label>
         </fieldset>
 

@@ -245,6 +245,7 @@ static cJSON *cfg_to_json(const osvx_config_t *c, bool include_secrets)
     cJSON_AddStringToObject(wifi, "ssid", c->wifi_ssid);
     j_str(wifi, "pass", c->wifi_pass, include_secrets);
     cJSON_AddBoolToObject(wifi, "pass_set", c->wifi_pass[0] != '\0');
+    cJSON_AddBoolToObject(wifi, "open", c->wifi_pass[0] == '\0');
 
     cJSON *ap = cJSON_AddObjectToObject(r, "ap");
     cJSON_AddStringToObject(ap, "ssid", c->ap_ssid);
@@ -321,6 +322,15 @@ static bool j_bool(const cJSON *o, const char *k, bool *dst)
     return false;
 }
 
+static bool gpio_pin_valid(int pin)
+{
+    return (pin >= 0 && pin <= 5) ||
+           (pin >= 12 && pin <= 19) ||
+           (pin >= 21 && pin <= 23) ||
+           (pin >= 25 && pin <= 27) ||
+           (pin >= 32 && pin <= 39);
+}
+
 static void cfg_parse(osvx_config_t *c, const cJSON *root)
 {
     const cJSON *o;
@@ -349,7 +359,11 @@ static void cfg_parse(osvx_config_t *c, const cJSON *root)
     if (cJSON_IsObject(o)) {
         j_string(o, "ssid", c->wifi_ssid, sizeof(c->wifi_ssid));
         char pass[65];
-        if (j_string(o, "pass", pass, sizeof(pass)) && pass[0] != '\0') {
+        bool open = false;
+        j_bool(o, "open", &open);
+        if (open) {
+            c->wifi_pass[0] = '\0';
+        } else if (j_string(o, "pass", pass, sizeof(pass)) && pass[0] != '\0') {
             str_copy(c->wifi_pass, sizeof(c->wifi_pass), pass);
         }
     }
@@ -378,7 +392,7 @@ static void cfg_parse(osvx_config_t *c, const cJSON *root)
     if (cJSON_IsObject(o)) {
         for (int i = 0; i < OSVX_GPIO_COUNT; i++) {
             if (j_int(o, k_gpio_names[i], &v)) {
-                c->gpio[i] = (v >= 0 && v <= 48) ? v : -1;
+                c->gpio[i] = gpio_pin_valid(v) ? v : -1;
             }
         }
     }

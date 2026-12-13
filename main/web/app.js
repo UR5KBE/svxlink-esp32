@@ -9,6 +9,18 @@ const state = {
   boards: [],
 };
 
+const gpioNames = [
+  "ptt", "sql", "rx_led", "tx_led",
+  "i2s_bck", "i2s_ws", "i2s_dout", "i2s_din", "i2s_mclk",
+  "i2c_sda", "i2c_scl", "trx_tx", "trx_rx", "trx_hl", "trx_pd",
+  "boot", "dac_out", "adc_in", "phys_ptt1", "phys_ptt2", "pixels",
+  "hw_ver0", "hw_ver1",
+];
+const validGpioPins = [
+  0, 1, 2, 3, 4, 5, 12, 13, 14, 15, 16, 17, 18, 19,
+  21, 22, 23, 25, 26, 27, 32, 33, 34, 35, 36, 37, 38, 39,
+];
+
 /* ------------------------------------------------------------------ */
 /* HTTP helpers                                                        */
 /* ------------------------------------------------------------------ */
@@ -181,6 +193,18 @@ function stopStatus() {
 function num(id, value) { $(id).value = value == null ? "" : value; }
 function setText(id, value) { $(id).value = value == null ? "" : value; }
 
+function fillGpioSelects(gpio = {}) {
+  gpioNames.forEach((name) => {
+    const sel = $("gpio-" + name);
+    sel.replaceChildren(new Option("Профіль плати", "-1"));
+    for (const pin of validGpioPins) {
+      sel.add(new Option(`GPIO ${pin}`, String(pin)));
+    }
+    const value = Number.isInteger(gpio[name]) ? gpio[name] : -1;
+    sel.value = String(validGpioPins.includes(value) ? value : -1);
+  });
+}
+
 function fillBoards(boards, current) {
   const sel = $("cfg-board");
   sel.innerHTML = "";
@@ -237,12 +261,15 @@ async function loadConfig() {
   const wifi = cfg.wifi || {};
   setText("cfg-wifi-ssid", wifi.ssid);
   setText("cfg-wifi-pass", "");
+  $("cfg-wifi-open").checked = !!wifi.open;
   $("cfg-wifi-pass").placeholder = wifi.pass_set ? "(без змін)" : "";
+  $("cfg-wifi-pass").disabled = !!wifi.open;
 
   const ap = cfg.ap || {};
   setText("cfg-ap-ssid", ap.ssid);
   setText("cfg-ap-pass", ap.pass);
   $("cfg-ap-fallback").checked = !!ap.fallback;
+  fillGpioSelects(cfg.gpio);
 
   num("cfg-volume", cfg.volume);
   $("cfg-dtmf").checked = !!cfg.dtmf_enable;
@@ -283,6 +310,17 @@ function hzFromMhz(value) {
 $("config-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const msg = $("config-msg");
+  const wifiPass = $("cfg-wifi-pass").value;
+  const wifiOpen = $("cfg-wifi-open").checked;
+  if (!wifiOpen && wifiPass && (wifiPass.length < 8 || wifiPass.length > 63)) {
+    msg.textContent = "Пароль Wi-Fi має містити 8–63 символи або виберіть відкриту мережу.";
+    return;
+  }
+  if (!wifiOpen && !wifiPass && !state.config?.wifi?.pass_set &&
+      $("cfg-wifi-ssid").value.trim()) {
+    msg.textContent = "Введіть пароль Wi-Fi або позначте «Відкрита мережа».";
+    return;
+  }
   msg.textContent = "Збереження…";
 
   const body = {
@@ -299,7 +337,8 @@ $("config-form").addEventListener("submit", async (e) => {
       },
       wifi: {
         ssid: $("cfg-wifi-ssid").value.trim(),
-        pass: $("cfg-wifi-pass").value,
+        pass: wifiPass,
+        open: wifiOpen,
       },
       ap: {
         ssid: $("cfg-ap-ssid").value.trim(),
@@ -308,6 +347,9 @@ $("config-form").addEventListener("submit", async (e) => {
       },
       volume: parseInt($("cfg-volume").value, 10) || 0,
       dtmf_enable: $("cfg-dtmf").checked,
+      gpio: Object.fromEntries(gpioNames.map((name) => [
+        name, parseInt($("gpio-" + name).value, 10),
+      ])),
       trx: {
         rx_hz: hzFromMhz($("cfg-rx").value),
         tx_hz: hzFromMhz($("cfg-tx").value),
@@ -345,6 +387,14 @@ $("config-form").addEventListener("submit", async (e) => {
     await refreshStatus();
   } catch (err) {
     msg.textContent = "Помилка: " + err.message;
+  }
+});
+
+$("cfg-wifi-open").addEventListener("change", (e) => {
+  const pass = $("cfg-wifi-pass");
+  pass.disabled = e.target.checked;
+  if (e.target.checked) {
+    pass.value = "";
   }
 });
 

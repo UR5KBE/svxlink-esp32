@@ -40,6 +40,7 @@ static const char *TAG = OSVX_TAG;
 #define NATIVE_FRAME    160
 #define TX_TAIL_MS      350
 #define RX_LED_MS       400
+#define REMOTE_TX_TAIL_MS 350
 
 #define RXQ_DEPTH       12
 #define RXQ_MAX         512
@@ -89,6 +90,9 @@ static portMUX_TYPE s_ring_lock = portMUX_INITIALIZER_UNLOCKED;
 
 static int64_t s_last_sql_ms;
 static volatile bool s_rx_active;
+static volatile bool s_remote_audio_seen;
+static volatile TickType_t s_remote_last_audio_tick;
+static volatile bool s_remote_ptt;
 
 /* DTMF command buffer */
 static char s_dtmf[12];
@@ -245,6 +249,8 @@ void audio_play_opus(const uint8_t *data, size_t len, void *arg)
     if (len > RXQ_MAX) {
         return;
     }
+    s_remote_audio_seen = true;
+    s_remote_last_audio_tick = xTaskGetTickCount();
     rx_item_t item;
     item.len = (uint16_t)len;
     memcpy(item.data, data, len);
@@ -341,6 +347,23 @@ static void tx_task(void *arg)
 
     ESP_LOGI(TAG, "audio TX task started");
     while (s_running) {
+        TickType_t tick = xTaskGetTickCount();
+        bool remote_audio_recent = s_remote_audio_seen &&
+            (TickType_t)(tick - s_remote_last_audio_tick) <
+                pdMS_TO_TICKS(REMOTE_TX_TAIL_MS);
+        bool remote_tx = reflector_remote_tx() || remote_audio_recent;
+        if (remote_tx && !s_remote_ptt) {
+            s_remote_ptt = true;
+            ptt_set(true);
+            ptt_leds(false, true);
+        } else if (!remote_tx && s_remote_ptt) {
+            s_remote_ptt = false;
+            if (!ptt_sql_open() && !ptt_physical_pressed()) {
+                ptt_set(false);
+            }
+            ptt_leds(s_rx_active, ptt_get());
+        }
+
         int n48 = 0;
 
         if (s_backend == OSVX_AUDIO_I2S) {
@@ -376,13 +399,13 @@ static void tx_task(void *arg)
 
         bool tail = (now - s_last_sql_ms) < TX_TAIL_MS;
         bool may_tx = (sql || phys || tail) && !reflector_remote_tx() &&
-                      reflector_ready();
+                      !s_remote_ptt && reflector_ready();
 
         if (!may_tx) {
-            if (ptt_get()) {
+            if (ptt_get() && !s_remote_ptt) {
                 ptt_set(false);
-                ptt_leds(s_rx_active, false);
             }
+            ptt_leds(s_rx_active, s_remote_ptt);
             continue;
         }
 
@@ -421,7 +444,7 @@ static void rx_task(void *arg)
                 }
                 last_audio = esp_timer_get_time() / 1000;
                 s_rx_active = true;
-                ptt_leds(true, ptt_get());
+                ptt_leds(!s_remote_ptt, ptt_get());
             }
         }
 

@@ -189,7 +189,7 @@ esp_err_t wifi_mgr_connect(const char *ssid, const char *pass)
              pass != NULL ? pass : "");
     wc.sta.threshold.authmode = wc.sta.password[0] ? WIFI_AUTH_WPA2_PSK
                                                    : WIFI_AUTH_OPEN;
-    wc.sta.pmf_cfg.capable = true;
+    wc.sta.pmf_cfg.capable = wc.sta.password[0] != '\0';
 
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wc));
