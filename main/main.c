@@ -30,7 +30,10 @@ void app_main(void)
 
     if (config.ssid[0] == 0) {
         ESP_LOGI(TAG, "No Wi-Fi configuration: starting AP");
-        if (!svx_network_start_ap("SVXLink-ESP32")) {
+        bool ap_started = svx_network_start_ap("SVXLink-ESP32");
+        ESP_LOGI(TAG, "Configuration AP start result=%s",
+                 ap_started ? "OK" : "FAILED");
+        if (!ap_started) {
             ESP_LOGE(TAG, "Cannot start configuration AP");
         }
     } else {

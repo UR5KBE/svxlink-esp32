@@ -70,11 +70,24 @@ bool svx_network_is_connected(void)
 
 bool svx_network_start_ap(const char *ssid)
 {
-    esp_netif_init();
-    esp_event_loop_create_default();
-    esp_netif_create_default_wifi_ap();
+    ESP_LOGI(TAG, "AP stage 1: netif init");
+    esp_err_t err = esp_netif_init();
+    ESP_LOGI(TAG, "AP stage 2: netif init result=%s", esp_err_to_name(err));
+
+    err = esp_event_loop_create_default();
+    ESP_LOGI(TAG, "AP stage 3: event loop result=%s", esp_err_to_name(err));
+
+    esp_netif_t *netif = esp_netif_create_default_wifi_ap();
+    ESP_LOGI(TAG, "AP stage 4: netif=%p", netif);
+    if (netif == NULL) {
+        return false;
+    }
+
     wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
-    if (esp_wifi_init(&init) != ESP_OK) {
+    ESP_LOGI(TAG, "AP stage 5: wifi init");
+    err = esp_wifi_init(&init);
+    ESP_LOGI(TAG, "AP stage 6: wifi init result=%s", esp_err_to_name(err));
+    if (err != ESP_OK) {
         return false;
     }
     wifi_config_t ap = {0};
@@ -82,9 +95,16 @@ bool svx_network_start_ap(const char *ssid)
     ap.ap.ssid_len = (uint8_t)strlen(ssid);
     ap.ap.max_connection = 4;
     ap.ap.authmode = WIFI_AUTH_OPEN;
-    esp_wifi_set_mode(WIFI_MODE_AP);
-    esp_wifi_set_config(WIFI_IF_AP, &ap);
-    esp_wifi_start();
+    ESP_LOGI(TAG, "AP stage 7: set mode");
+    err = esp_wifi_set_mode(WIFI_MODE_AP);
+    ESP_LOGI(TAG, "AP stage 8: set mode result=%s", esp_err_to_name(err));
+    err = esp_wifi_set_config(WIFI_IF_AP, &ap);
+    ESP_LOGI(TAG, "AP stage 9: set config result=%s", esp_err_to_name(err));
+    err = esp_wifi_start();
+    ESP_LOGI(TAG, "AP stage 10: wifi start result=%s", esp_err_to_name(err));
+    if (err != ESP_OK) {
+        return false;
+    }
     connected = false;
     return true;
 }
