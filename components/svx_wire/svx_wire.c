@@ -37,17 +37,23 @@ svx_wire_status_t svx_tcp_frame_encode(
     size_t output_capacity,
     size_t *output_size)
 {
-    const size_t body_size = SVX_TCP_MESSAGE_TYPE_SIZE + payload_size;
-    const size_t frame_size = SVX_TCP_FRAME_PREFIX_SIZE + body_size;
+    size_t body_size;
+    size_t frame_size;
 
     if (output == NULL || output_size == NULL ||
         (payload == NULL && payload_size != 0)) {
         return SVX_WIRE_INVALID_ARGUMENT;
     }
 
-    if (body_size > UINT32_MAX) {
+    if (payload_size > UINT32_MAX - SVX_TCP_MESSAGE_TYPE_SIZE) {
         return SVX_WIRE_INVALID_ARGUMENT;
     }
+
+    body_size = SVX_TCP_MESSAGE_TYPE_SIZE + payload_size;
+    if (body_size > SIZE_MAX - SVX_TCP_FRAME_PREFIX_SIZE) {
+        return SVX_WIRE_INVALID_ARGUMENT;
+    }
+    frame_size = SVX_TCP_FRAME_PREFIX_SIZE + body_size;
 
     if (output_capacity < frame_size) {
         return SVX_WIRE_BUFFER_TOO_SMALL;

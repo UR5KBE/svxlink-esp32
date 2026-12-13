@@ -29,10 +29,15 @@ static void test_tcp_frame_rejects_bad_length(void)
 {
     const uint8_t malformed[] = {0x00, 0x00, 0x00, 0x05, 0x00, 0x05};
     svx_tcp_message_t decoded;
+    uint8_t output[16];
+    size_t output_size = 0;
 
     assert(svx_tcp_frame_decode(
                malformed, sizeof(malformed), &decoded) ==
            SVX_WIRE_INVALID_FRAME);
+    assert(svx_tcp_frame_encode(
+               5, output, SIZE_MAX, output, sizeof(output),
+               &output_size) == SVX_WIRE_INVALID_ARGUMENT);
 }
 
 static void test_udp_v2_header_round_trip(void)
