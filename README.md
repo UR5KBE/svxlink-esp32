@@ -1,5 +1,7 @@
 # svxlink-esp32
 
+## [Flash firmware from browser](https://ruslankozodoy-debug.github.io/svxlink-esp32/)
+
 Open-source ESP-IDF firmware project for an ESP32-WROOM-32S radio node using an SA818/SA868 module. The intended target is the K4VP HT v1.7b wiring shown in the supplied schematic.
 
 ## Status
