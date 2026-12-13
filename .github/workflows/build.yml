@@ -30,11 +30,57 @@ jobs:
       - name: Build firmware scaffold
         run: |
           . "$IDF_PATH/export.sh"
+          idf.py set-target esp32
           idf.py build
       - name: Upload firmware scaffold
         uses: actions/upload-artifact@v4
         with:
-          name: svxlink-esp32-scaffold
+          name: svxlink-esp32-firmware
           path: build/svxlink_esp32.bin
           if-no-files-found: error
           retention-days: 14
+      - name: Prepare GitHub Pages flash site
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          mkdir -p github-pages/firmware
+          cp docs/index.html github-pages/index.html
+          cp build/bootloader/bootloader.bin github-pages/firmware/bootloader.bin
+          cp build/partition_table/partition-table.bin github-pages/firmware/partition-table.bin
+          cp build/svxlink_esp32.bin github-pages/firmware/svxlink_esp32.bin
+          cat > github-pages/manifest.json <<'EOF'
+          {
+            "name": "SVXLink ESP32",
+            "version": "development",
+            "new_install_prompt_erase": true,
+            "builds": [
+              {
+                "chipFamily": "ESP32",
+                "parts": [
+                  {"path": "./firmware/bootloader.bin", "offset": "0x1000"},
+                  {"path": "./firmware/partition-table.bin", "offset": "0x8000"},
+                  {"path": "./firmware/svxlink_esp32.bin", "offset": "0x10000"}
+                ]
+              }
+            ]
+          }
+          EOF
+      - name: Upload GitHub Pages
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: github-pages
+
+  deploy-pages:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: esp-idf-build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

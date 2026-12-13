@@ -1,0 +1,4 @@
+dependencies:
+  micro-opus:
+    git: https://github.com/esphome-libs/micro-opus.git
+    version: main

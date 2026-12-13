@@ -4,7 +4,9 @@ Open-source ESP-IDF firmware project for an ESP32-WROOM-32S radio node using an 
 
 ## Status
 
-**Early development; this repository does not yet contain a working SvxReflector client.** The current ESP-IDF app is a build scaffold, not a radio node, and is not useful to flash for radio operation.
+**Development firmware:** the repository now contains an ESP32 SvxReflector v2 client,
+Opus uplink/downlink, SA818/SA868 control, PTT control, and a browser configuration
+interface. Hardware audio and reflector compatibility still require live field testing.
 
 The planned first target is a SvxReflector v2 node using login/password authentication and Opus audio:
 
@@ -15,22 +17,42 @@ The planned first target is a SvxReflector v2 node using login/password authenti
 - Audio routing between the radio module and ESP32
 - PTT control with transmit disabled by default and bounded transmit duration
 
-The current code provides protocol-v2 TCP/UDP framing, authentication payload
-serialization, challenge parsing, and an ESP-IDF mbedTLS HMAC-SHA1 helper. It
-does not yet implement the connection state machine, Opus processing, or radio
-control.
+The firmware provides:
+
+- Wi-Fi station mode with an open `SVXLink-ESP32` configuration AP when no SSID is saved
+- HTTP configuration UI at `http://<device-ip>/` or `http://192.168.4.1/`
+- SvxReflector v2 login/password authentication with HMAC-SHA1
+- TCP control messages and UDP v2 audio packets
+- Opus 16 kHz mono encode/decode
+- SA818/SA868 UART setup
+- ADC/DAC analog audio bridge
+- PTT GPIO control
+- Configurable GPIO, frequency, CTCSS, talk group, volume, and bitrate
 
 ## Hardware
 
 The supplied diagram shows an ESP32-WROOM-32S and an SA818/SA868 module with analog audio conditioning and a transistor PTT stage. GPIO assignments and the audio sampling method must be verified against the actual K4VP HT v1.7b board before a firmware release.
 
+Default GPIO values are: PTT 27, UART TX 17, UART RX 16, DAC TX 25,
+and ADC RX 34. All values can be changed in the web interface before the node
+is restarted.
+
+## Firmware updates
+
+The node web interface accepts a raw `svxlink_esp32.bin` file at
+`/api/ota`. The firmware partition table contains two OTA slots.
+
+GitHub Pages can flash a new board directly with a compatible browser:
+
+1. Open the repository's GitHub Pages flash page.
+2. Connect the ESP32 over USB.
+3. Select **Connect and flash**.
+
 ## Build and CI
 
-GitHub Actions runs the portable protocol tests and builds an ESP32 scaffold
+GitHub Actions runs the portable protocol tests and builds the ESP32 firmware
 with ESP-IDF 5.3.2 on pushes to `main`, pull requests, or manual dispatch.
-Successful runs publish `svxlink-esp32-scaffold` for 14 days. The artifact only
-checks that the ESP-IDF project and protocol components compile; it does not
-provide radio or reflector functionality.
+successful runs publish `svxlink-esp32-firmware` for 14 days.
 
 Run the portable tests locally (no ESP-IDF required) with:
 

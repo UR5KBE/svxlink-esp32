@@ -2,3 +2,5 @@
 /sdkconfig
 /sdkconfig.old
 /.idf_component_manager/
+/managed_components/
+/dependencies.lock
