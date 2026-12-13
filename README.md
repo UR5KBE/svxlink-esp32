@@ -4,7 +4,7 @@ Open-source ESP-IDF firmware project for an ESP32-WROOM-32S radio node using an 
 
 ## Status
 
-**Early development; this repository does not yet contain a working SvxReflector client.** No firmware in this repository is ready to flash.
+**Early development; this repository does not yet contain a working SvxReflector client.** The current ESP-IDF app is a build scaffold, not a radio node, and is not useful to flash for radio operation.
 
 The planned first target is a SvxReflector v2 node using login/password authentication and Opus audio:
 
@@ -24,18 +24,30 @@ control.
 
 The supplied diagram shows an ESP32-WROOM-32S and an SA818/SA868 module with analog audio conditioning and a transistor PTT stage. GPIO assignments and the audio sampling method must be verified against the actual K4VP HT v1.7b board before a firmware release.
 
-## Build
+## Build and CI
 
-Run the portable framing tests (no ESP-IDF required) with:
+GitHub Actions runs the portable protocol tests and builds an ESP32 scaffold
+with ESP-IDF 5.3.2 on pushes to `main`, pull requests, or manual dispatch.
+Successful runs publish `svxlink-esp32-scaffold` for 14 days. The artifact only
+checks that the ESP-IDF project and protocol components compile; it does not
+provide radio or reflector functionality.
+
+Run the portable tests locally (no ESP-IDF required) with:
 
 ```sh
 sh tests/run-native.sh
 ```
 
-An ESP-IDF application and flashing instructions will be added after the
-reflector protocol, audio path, and board pin map are verified. The attached
-`svxlink_esp32.bin` is a prebuilt ESP-IDF image, not source code; it is not
-included in this repository.
+Build locally with ESP-IDF 5.3.2:
+
+```sh
+. "$HOME/esp/esp-idf/export.sh"
+idf.py set-target esp32
+idf.py build
+```
+
+The attached `svxlink_esp32.bin` is a prebuilt ESP-IDF image, not source code;
+it is not included in this repository.
 
 ## License
 
