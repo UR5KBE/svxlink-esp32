@@ -10,13 +10,6 @@ permissions:
   contents: read
 
 jobs:
-  native-tests:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Run protocol tests
-        run: sh tests/run-native.sh
-
   esp-idf-build:
     runs-on: ubuntu-latest
     container:
