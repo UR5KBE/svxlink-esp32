@@ -11,6 +11,8 @@ extern "C" {
 #define SVX_TCP_FRAME_PREFIX_SIZE 4U
 #define SVX_TCP_MESSAGE_TYPE_SIZE 2U
 #define SVX_UDP_V2_HEADER_SIZE 6U
+#define SVX_AUTH_CHALLENGE_SIZE 20U
+#define SVX_AUTH_DIGEST_SIZE 20U
 
 typedef enum {
     SVX_WIRE_OK = 0,
@@ -60,6 +62,19 @@ svx_wire_status_t svx_udp_v2_header_decode(
     svx_udp_v2_header_t *header,
     const uint8_t **payload,
     size_t *payload_size);
+
+/* Protocol-v2 login payload helpers. Digest is HMAC-SHA1(password, challenge). */
+svx_wire_status_t svx_auth_challenge_decode(
+    const uint8_t *payload,
+    size_t payload_size,
+    uint8_t challenge[SVX_AUTH_CHALLENGE_SIZE]);
+
+svx_wire_status_t svx_auth_response_payload_encode(
+    const char *callsign,
+    const uint8_t digest[SVX_AUTH_DIGEST_SIZE],
+    uint8_t *output,
+    size_t output_capacity,
+    size_t *output_size);
 
 #ifdef __cplusplus
 }

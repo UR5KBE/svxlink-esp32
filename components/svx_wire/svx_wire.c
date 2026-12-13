@@ -1,6 +1,7 @@
 #include "svx_wire.h"
 
 #include <limits.h>
+#include <string.h>
 
 static void write_u16_be(uint16_t value, uint8_t *output)
 {
@@ -139,5 +140,53 @@ svx_wire_status_t svx_udp_v2_header_decode(
     header->sequence = read_u16_be(packet + 4);
     *payload = packet + SVX_UDP_V2_HEADER_SIZE;
     *payload_size = packet_size - SVX_UDP_V2_HEADER_SIZE;
+    return SVX_WIRE_OK;
+}
+
+svx_wire_status_t svx_auth_challenge_decode(
+    const uint8_t *payload,
+    size_t payload_size,
+    uint8_t challenge[SVX_AUTH_CHALLENGE_SIZE])
+{
+    if (payload == NULL || challenge == NULL) {
+        return SVX_WIRE_INVALID_ARGUMENT;
+    }
+
+    if (payload_size != sizeof(uint16_t) + SVX_AUTH_CHALLENGE_SIZE ||
+        read_u16_be(payload) != SVX_AUTH_CHALLENGE_SIZE) {
+        return SVX_WIRE_INVALID_FRAME;
+    }
+
+    memcpy(challenge, payload + sizeof(uint16_t), SVX_AUTH_CHALLENGE_SIZE);
+    return SVX_WIRE_OK;
+}
+
+svx_wire_status_t svx_auth_response_payload_encode(
+    const char *callsign,
+    const uint8_t digest[SVX_AUTH_DIGEST_SIZE],
+    uint8_t *output,
+    size_t output_capacity,
+    size_t *output_size)
+{
+    if (callsign == NULL || digest == NULL || output == NULL ||
+        output_size == NULL) {
+        return SVX_WIRE_INVALID_ARGUMENT;
+    }
+
+    const size_t callsign_size = strlen(callsign);
+    if (callsign_size == 0 || callsign_size > UINT16_MAX) {
+        return SVX_WIRE_INVALID_ARGUMENT;
+    }
+
+    const size_t payload_size = 2 + callsign_size + 2 + SVX_AUTH_DIGEST_SIZE;
+    if (output_capacity < payload_size) {
+        return SVX_WIRE_BUFFER_TOO_SMALL;
+    }
+
+    write_u16_be((uint16_t)callsign_size, output);
+    memcpy(output + 2, callsign, callsign_size);
+    write_u16_be(SVX_AUTH_DIGEST_SIZE, output + 2 + callsign_size);
+    memcpy(output + 4 + callsign_size, digest, SVX_AUTH_DIGEST_SIZE);
+    *output_size = payload_size;
     return SVX_WIRE_OK;
 }

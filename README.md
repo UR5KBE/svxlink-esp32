@@ -15,9 +15,10 @@ The planned first target is a SvxReflector v2 node using login/password authenti
 - Audio routing between the radio module and ESP32
 - PTT control with transmit disabled by default and bounded transmit duration
 
-The first code in `components/svx_wire` implements the protocol-v2 TCP frame and
-UDP header primitives. It does not yet implement authentication, connection
-state, Opus processing, or radio control.
+The current code provides protocol-v2 TCP/UDP framing, authentication payload
+serialization, challenge parsing, and an ESP-IDF mbedTLS HMAC-SHA1 helper. It
+does not yet implement the connection state machine, Opus processing, or radio
+control.
 
 ## Hardware
 
@@ -25,7 +26,7 @@ The supplied diagram shows an ESP32-WROOM-32S and an SA818/SA868 module with ana
 
 ## Build
 
-Run the portable framing tests with:
+Run the portable framing tests (no ESP-IDF required) with:
 
 ```sh
 sh tests/run-native.sh
