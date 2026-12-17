@@ -1,5 +1,5 @@
 /*
- * OpenSVX - Opus codec wrapper (48 kHz mono, 20 ms frames)
+ * OpenSVX - Opus codec wrapper (mono, 20 ms frames)
  */
 #pragma once
 

@@ -5,6 +5,7 @@ idf_component_register(
         "settings.c"
         "wifi_mgr.c"
         "ptt.c"
+        "radio_gate.c"
         "sa818.c"
         "opus_codec.c"
         "audio.c"

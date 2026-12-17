@@ -19,7 +19,9 @@
 #include "freertos/task.h"
 
 #include "opensvx.h"
+#include "audio.h"
 #include "ota.h"
+#include "ptt.h"
 #include "reflector.h"
 #include "sa818.h"
 #include "settings.h"
@@ -316,6 +318,16 @@ static esp_err_t h_status(httpd_req_t *req)
     cJSON_AddNumberToObject(r, "uptime", (double)(esp_timer_get_time() / 1000000));
     cJSON_AddNumberToObject(r, "heap", (double)esp_get_free_heap_size());
     cJSON_AddBoolToObject(r, "default_password", settings_web_is_default());
+    cJSON_AddNumberToObject(r, "reset_reason", esp_reset_reason());
+    cJSON_AddBoolToObject(r, "sa818", sa818_present());
+
+    cJSON *radio = cJSON_AddObjectToObject(r, "radio");
+    const osvx_board_t *board = settings_board();
+    cJSON_AddNumberToObject(radio, "sql_gpio", board->sql);
+    cJSON_AddNumberToObject(radio, "ptt_gpio", board->ptt);
+    cJSON_AddBoolToObject(radio, "sql_open", ptt_sql_open());
+    cJSON_AddBoolToObject(radio, "ptt_active", ptt_get());
+    cJSON_AddBoolToObject(radio, "local_audio", audio_local_sending());
 
     cJSON *wifi = cJSON_AddObjectToObject(r, "wifi");
     cJSON_AddBoolToObject(wifi, "connected", wifi_mgr_is_connected());

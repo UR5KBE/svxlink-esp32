@@ -16,6 +16,14 @@ jobs:
       image: espressif/idf:v5.3.2
     steps:
       - uses: actions/checkout@v4
+      - name: Test radio state control
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -I main/include \
+            tools/test_radio_gate.c main/radio_gate.c -o /tmp/test-radio-gate
+          /tmp/test-radio-gate
+          cc -std=c11 -Wall -Wextra -Werror -I tools/test_stubs -I main/include \
+            tools/test_ptt.c main/ptt.c main/board.c -o /tmp/test-ptt
+          /tmp/test-ptt
       - name: Configure ESP32 target
         run: |
           . "$IDF_PATH/export.sh"
@@ -36,24 +44,25 @@ jobs:
         if: github.ref == 'refs/heads/main'
         run: |
           mkdir -p github-pages/firmware
-          cp docs/index.html github-pages/index.html
+          build_id="${GITHUB_SHA:0:12}"
+          sed "s/__BUILD_ID__/$build_id/g" docs/index.html > github-pages/index.html
           cp build/bootloader/bootloader.bin github-pages/firmware/bootloader.bin
           cp build/partition_table/partition-table.bin github-pages/firmware/partition-table.bin
           cp build/opensvx.bin github-pages/firmware/opensvx.bin
           cp build/ota_data_initial.bin github-pages/firmware/ota_data_initial.bin
-          cat > github-pages/manifest.json <<'EOF'
+          cat > github-pages/manifest.json <<EOF
           {
             "name": "OpenSVX ESP32",
-            "version": "development",
+            "version": "$build_id",
             "new_install_prompt_erase": true,
             "builds": [
               {
                 "chipFamily": "ESP32",
                 "parts": [
-                  {"path": "./firmware/bootloader.bin", "offset": "0x1000"},
-                  {"path": "./firmware/partition-table.bin", "offset": "0x8000"},
-                  {"path": "./firmware/opensvx.bin", "offset": "0x10000"},
-                  {"path": "./firmware/ota_data_initial.bin", "offset": "0xd000"}
+                  {"path": "./firmware/bootloader.bin?v=$build_id", "offset": "0x1000"},
+                  {"path": "./firmware/partition-table.bin?v=$build_id", "offset": "0x8000"},
+                  {"path": "./firmware/opensvx.bin?v=$build_id", "offset": "0x10000"},
+                  {"path": "./firmware/ota_data_initial.bin?v=$build_id", "offset": "0xd000"}
                 ]
               }
             ]

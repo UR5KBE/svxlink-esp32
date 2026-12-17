@@ -669,7 +669,6 @@ esp_err_t settings_from_json(const cJSON *root)
     osvx_config_t next = s_cfg;
     cfg_parse(&next, cfg);
     s_cfg = next;
-    resolve_board();
     ensure_ap_credentials();
     return settings_save();
 }

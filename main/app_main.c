@@ -61,7 +61,8 @@ void app_main(void)
              board->audio == OSVX_AUDIO_I2S ? "I2S" :
              board->audio == OSVX_AUDIO_DAC_ADC ? "DAC/ADC" : "none");
 
-    if (ptt_init(board) != ESP_OK) {
+    esp_err_t ptt_err = ptt_init(board);
+    if (ptt_err != ESP_OK) {
         ESP_LOGW(TAG, "PTT setup incomplete");
     }
 
@@ -77,7 +78,7 @@ void app_main(void)
         ESP_LOGW(TAG, "no SA818 UART configured for this profile");
     }
 
-    if (audio_init(board) == ESP_OK) {
+    if (ptt_err == ESP_OK && audio_init(board) == ESP_OK) {
         reflector_set_rx_cb(audio_play_opus, NULL);
         if (audio_start() != ESP_OK) {
             ESP_LOGE(TAG, "cannot start audio tasks");

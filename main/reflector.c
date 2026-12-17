@@ -353,6 +353,28 @@ int reflector_send_audio(const uint8_t *opus, size_t len)
     return udp_send(pkt, len + 8);
 }
 
+static int send_audio_control(uint16_t type)
+{
+    if (!reflector_ready()) {
+        return -ENOTCONN;
+    }
+    uint8_t pkt[6];
+    wr16(pkt, type);
+    wr16(pkt + 2, s_client_id);
+    wr16(pkt + 4, __atomic_fetch_add(&s_udp_seq, 1, __ATOMIC_RELAXED));
+    return udp_send(pkt, sizeof(pkt));
+}
+
+int reflector_flush_audio(void)
+{
+    return send_audio_control(UDP_FLUSH);
+}
+
+int reflector_audio_flushed(void)
+{
+    return send_audio_control(UDP_ALL_FLUSHED);
+}
+
 /* ------------------------------------------------------------------ */
 /* TCP message handling                                                */
 /* ------------------------------------------------------------------ */

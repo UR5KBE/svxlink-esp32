@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en">
+<html lang="uk">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Flash OpenSVX ESP32</title>
+  <title>Прошивка OpenSVX ESP32</title>
   <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
   <style>
     body { max-width: 760px; margin: 32px auto; padding: 16px; font-family: sans-serif; }
@@ -12,16 +12,21 @@
   </style>
 </head>
 <body>
-  <h1>OpenSVX ESP32 for K4VP HT</h1>
-  <p>Use Google Chrome or Microsoft Edge on a computer with USB access.</p>
-  <p><strong>This build is development firmware.</strong> The live network and radio paths require hardware and reflector testing.</p>
-  <esp-web-install-button manifest="./manifest.json">
-    <button slot="activate">Connect and flash</button>
+  <h1>Прошивка OpenSVX ESP32 для K4VP HT</h1>
+  <p>Тестова збірка: <code>__BUILD_ID__</code>.</p>
+  <p>Використовуйте Google Chrome або Microsoft Edge на комп'ютері з USB.</p>
+  <p><strong>Увага:</strong> це тестова прошивка. PTT, SQL та аудіо ще потрібно перевірити на платі. Спочатку тестуйте без підключеного радіопередавача.</p>
+  <esp-web-install-button manifest="./manifest.json?v=__BUILD_ID__">
+    <button slot="activate">Підключити та прошити</button>
   </esp-web-install-button>
+  <p>Для оновлення через вебінтерфейс вузла:
+    <a href="./firmware/opensvx.bin?v=__BUILD_ID__" download="opensvx.bin">завантажити opensvx.bin</a>
+    і вибрати його на вкладці «Оновлення».</p>
   <ol>
-    <li>Connect the ESP32 over USB.</li>
-    <li>Press and hold BOOT if the browser cannot detect the board.</li>
-    <li>After flashing, connect to <code>SVXLink-ESP32</code> and open <code>192.168.4.1</code>.</li>
+    <li>Підключіть ESP32 через USB, використовуючи достатньо потужне живлення.</li>
+    <li>Натисніть кнопку прошивки та виберіть порт. За потреби утримуйте BOOT.</li>
+    <li>При першому запуску підключіться до <code>OpenSVX</code> (пароль <code>OpenSvx1</code>) і відкрийте <code>http://192.168.4.1/</code>.</li>
   </ol>
+  <p>Очищення flash видалить збережені налаштування. Якщо пристрій уже працює, використовуйте OTA для їх збереження.</p>
 </body>
 </html>

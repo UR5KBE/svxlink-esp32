@@ -39,3 +39,5 @@ void reflector_set_rx_cb(reflector_rx_cb_t cb, void *arg);
 
 /* Returns bytes sent or negative errno. */
 int reflector_send_audio(const uint8_t *opus, size_t len);
+int reflector_flush_audio(void);
+int reflector_audio_flushed(void);

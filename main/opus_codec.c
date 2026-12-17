@@ -2,7 +2,7 @@
  * OpenSVX - Opus codec wrapper
  *
  * SvxReflector carries Opus packets in 20 ms frames. We always encode at
- * 48 kHz mono; the ESP32 fixed-point build is fast enough at low complexity.
+ * The selected rate is 8 kHz for the built-in ADC/DAC or 48 kHz for I2S.
  */
 #include <string.h>
 
@@ -47,7 +47,7 @@ esp_err_t opus_codec_init(uint32_t sample_rate)
     opus_encoder_ctl(s_enc, OPUS_SET_PACKET_LOSS_PERC(10));
     opus_encoder_ctl(s_enc, OPUS_SET_LSB_DEPTH(16));
 
-    s_dec = opus_decoder_create(48000, 1, &err);
+    s_dec = opus_decoder_create(sample_rate, 1, &err);
     if (s_dec == NULL || err != OPUS_OK) {
         ESP_LOGE(TAG, "decoder create failed: %d", err);
         opus_encoder_destroy(s_enc);

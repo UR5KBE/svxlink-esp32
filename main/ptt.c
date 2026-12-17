@@ -2,6 +2,7 @@
  * OpenSVX - PTT / squelch / LEDs
  */
 #include <stdbool.h>
+#include <stdatomic.h>
 
 #include "driver/gpio.h"
 #include "esp_log.h"
@@ -12,7 +13,7 @@
 static const char *TAG = OSVX_TAG;
 
 static const osvx_board_t *s_board;
-static bool s_tx;
+static atomic_bool s_tx;
 static bool s_rx_led;
 static bool s_tx_led;
 
@@ -26,7 +27,50 @@ static void out_level(int pin, bool active, bool active_high)
 
 esp_err_t ptt_init(const osvx_board_t *board)
 {
+    if (board == NULL ||
+        (board->ptt >= 0 && !GPIO_IS_VALID_OUTPUT_GPIO(board->ptt)) ||
+        (board->rx_led >= 0 && !GPIO_IS_VALID_OUTPUT_GPIO(board->rx_led)) ||
+        (board->tx_led >= 0 && !GPIO_IS_VALID_OUTPUT_GPIO(board->tx_led)) ||
+        (board->sql >= 0 && !GPIO_IS_VALID_GPIO(board->sql)) ||
+        (board->phys_ptt1 >= 0 && !GPIO_IS_VALID_GPIO(board->phys_ptt1)) ||
+        (board->phys_ptt2 >= 0 && !GPIO_IS_VALID_GPIO(board->phys_ptt2))) {
+        ESP_LOGE(TAG, "Invalid PTT/SQL GPIO configuration");
+        return ESP_ERR_INVALID_ARG;
+    }
+    int outputs[] = { board->ptt, board->rx_led, board->tx_led };
+    int inputs[] = { board->sql, board->phys_ptt1, board->phys_ptt2 };
+    for (size_t i = 0; i < sizeof(outputs) / sizeof(outputs[0]); i++) {
+        for (size_t j = 0; j < sizeof(inputs) / sizeof(inputs[0]); j++) {
+            if (outputs[i] >= 0 && outputs[i] == inputs[j]) {
+                ESP_LOGE(TAG, "GPIO%d assigned as both input and output", outputs[i]);
+                return ESP_ERR_INVALID_ARG;
+            }
+        }
+    }
+    if (board->ptt >= 0 &&
+        (board->ptt == board->rx_led || board->ptt == board->tx_led)) {
+        ESP_LOGE(TAG, "PTT GPIO cannot be shared with an LED");
+        return ESP_ERR_INVALID_ARG;
+    }
+    int peripherals[] = {
+        board->trx_tx, board->trx_rx, board->trx_hl, board->trx_pd,
+        board->dac_out, board->adc_in, board->i2s_bck, board->i2s_ws,
+        board->i2s_dout, board->i2s_din, board->i2s_mclk,
+        board->i2c_sda, board->i2c_scl
+    };
+    for (size_t i = 0; i < sizeof(peripherals) / sizeof(peripherals[0]); i++) {
+        if (peripherals[i] >= 0 &&
+            (peripherals[i] == board->ptt || peripherals[i] == board->sql)) {
+            ESP_LOGE(TAG, "PTT/SQL GPIO%d conflicts with a peripheral", peripherals[i]);
+            return ESP_ERR_INVALID_ARG;
+        }
+    }
     s_board = board;
+    if (board->ptt >= 0) {
+        esp_err_t err = gpio_set_level((gpio_num_t)board->ptt,
+                                        board->ptt_active_high ? 0 : 1);
+        if (err != ESP_OK) return err;
+    }
 
     gpio_config_t out = {
         .mode = GPIO_MODE_OUTPUT,
@@ -41,7 +85,8 @@ esp_err_t ptt_init(const osvx_board_t *board)
         }
     }
     if (out.pin_bit_mask) {
-        gpio_config(&out);
+        esp_err_t err = gpio_config(&out);
+        if (err != ESP_OK) return err;
     }
 
     gpio_config_t in = {
@@ -57,7 +102,8 @@ esp_err_t ptt_init(const osvx_board_t *board)
         }
     }
     if (in.pin_bit_mask) {
-        gpio_config(&in);
+        esp_err_t err = gpio_config(&in);
+        if (err != ESP_OK) return err;
     }
 
     ptt_set(false);
@@ -70,19 +116,15 @@ esp_err_t ptt_init(const osvx_board_t *board)
 
 void ptt_set(bool tx)
 {
-    s_tx = tx;
+    atomic_store(&s_tx, tx);
     if (s_board != NULL) {
         out_level(s_board->ptt, tx, s_board->ptt_active_high);
-        out_level(s_board->tx_led, tx, s_board->led_active_high);
-        if (tx) {
-            out_level(s_board->rx_led, false, s_board->led_active_high);
-        }
     }
 }
 
 bool ptt_get(void)
 {
-    return s_tx;
+    return atomic_load(&s_tx);
 }
 
 bool ptt_sql_open(void)
@@ -104,8 +146,12 @@ void ptt_leds(bool rx_active, bool tx_active)
     }
     s_rx_led = rx_active;
     s_tx_led = tx_active;
-    out_level(s_board->rx_led, rx_active, s_board->led_active_high);
-    out_level(s_board->tx_led, tx_active, s_board->led_active_high);
+    if (s_board->rx_led == s_board->tx_led) {
+        out_level(s_board->rx_led, rx_active || tx_active, s_board->led_active_high);
+    } else {
+        out_level(s_board->rx_led, rx_active, s_board->led_active_high);
+        out_level(s_board->tx_led, tx_active, s_board->led_active_high);
+    }
 }
 
 bool ptt_physical_pressed(void)

@@ -147,6 +147,7 @@ async function refreshStatus() {
   const cfg = st.config || {};
   const rf = st.reflector || {};
   const wifi = st.wifi || {};
+  const radio = st.radio || {};
 
   $("version").textContent = st.firmware ? "v" + st.firmware : "";
   $("st-callsign").textContent = cfg.callsign || "—";
@@ -164,10 +165,23 @@ async function refreshStatus() {
   $("st-rssi").textContent = wifi.connected ? `${wifi.rssi} dBm` : "—";
   $("st-board").textContent = st.board_variant || cfg.board || "—";
   $("st-sa818").textContent = st.sa818 ? "є" : "немає";
+  $("st-sql").textContent = radio.sql_gpio >= 0 ?
+    `GPIO${radio.sql_gpio}: ${radio.sql_open ? "відкритий" : "закритий"}` : "не задано";
+  $("st-ptt").textContent = radio.ptt_gpio >= 0 ?
+    `GPIO${radio.ptt_gpio}: ${radio.ptt_active ? "активний" : "вимкнений"}` : "не задано";
+  $("st-local-audio").textContent = radio.local_audio ? "активне" : "немає";
 
   $("st-uptime").textContent = fmtUptime(st.uptime);
   $("st-heap").textContent = fmtBytes(st.heap);
   $("st-fw").textContent = st.firmware || "—";
+  const resetReasons = {
+    1: "увімкнення живлення", 2: "зовнішній сигнал",
+    3: "програмний перезапуск", 4: "помилка (panic)",
+    5: "сторожовий таймер", 6: "сторожовий таймер задачі",
+    7: "інший сторожовий таймер", 8: "вихід з глибокого сну",
+    9: "просадка живлення", 10: "SDIO",
+  };
+  $("st-reset").textContent = resetReasons[st.reset_reason] || `код ${st.reset_reason}`;
 
   $("default-pass-warn").classList.toggle("hidden", !st.default_password);
   return true;

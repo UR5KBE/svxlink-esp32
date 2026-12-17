@@ -14,6 +14,7 @@
 esp_err_t audio_init(const osvx_board_t *board);
 esp_err_t audio_start(void);
 void      audio_stop(void);
+bool      audio_local_sending(void);
 
 /* Opus packet from the reflector (len == 0 -> flush). */
 void audio_play_opus(const uint8_t *data, size_t len, void *arg);
