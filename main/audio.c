@@ -5,8 +5,8 @@
  *   I2S      external codec at 48 kHz (esp32dr and similar boards)
  *   DAC/ADC  built-in 8-bit DAC + ADC (kv4p HT), sampled at 16 kHz
  *
- * Both backends exchange 20 ms Opus frames at 16 kHz. The KV4P ADC provides
- * PCM directly; its DAC path uses internal IMA ADPCM frames.
+ * Both backends exchange 20 ms Opus frames at 16 kHz. The KV4P ADC and DAC
+ * paths use PCM directly.
  */
 #include <math.h>
 #include <stdio.h>
@@ -26,7 +26,6 @@
 
 #include "audio.h"
 #include "audio_resample.h"
-#include "adpcm_ima.h"
 #include "dtmf.h"
 #include "opensvx.h"
 #include "opus_codec.h"
@@ -565,8 +564,6 @@ static void rx_task(void *arg)
     static int16_t pcm16[OPUS_FRAME];
     static int16_t pcm48[960];
     rx_item_t item;
-    static int16_t decoded_adpcm[NATIVE_FRAME];
-    static uint8_t adpcm[ADPCM_IMA_FRAME_BYTES];
     radio_gate_t gate = {0};
     bool flush_pending = false;
 
@@ -594,19 +591,7 @@ static void rx_task(void *arg)
                         audio_upsample_16k_to_48k(pcm16, (size_t)n, pcm48);
                         write_i2s(pcm48, n * 3);
                     } else if (s_backend == OSVX_AUDIO_DAC_ADC) {
-                        if (n == (int)NATIVE_FRAME) {
-                            size_t encoded = adpcm_ima_encode(
-                                pcm16, (size_t)n, adpcm, sizeof(adpcm));
-                            size_t decoded = encoded == sizeof(adpcm)
-                                ? adpcm_ima_decode(adpcm, encoded,
-                                                   decoded_adpcm, NATIVE_FRAME)
-                                : 0;
-                            if (decoded == NATIVE_FRAME) {
-                                rx_ring_push(decoded_adpcm, (int)decoded);
-                            } else {
-                                ESP_LOGE(TAG, "ADPCM encode/decode failed");
-                            }
-                        }
+                        rx_ring_push(pcm16, n);
                     }
                 } else if (n <= 0) {
                     atomic_fetch_add(&s_remote_decode_errors, 1);
