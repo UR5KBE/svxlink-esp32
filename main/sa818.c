@@ -155,7 +155,7 @@ esp_err_t sa818_init(const osvx_board_t *board)
         if (err != ESP_OK) return err;
         err = gpio_set_level((gpio_num_t)board->trx_pd, 1);
         if (err != ESP_OK) return err;
-        vTaskDelay(pdMS_TO_TICKS(250));
+        vTaskDelay(pdMS_TO_TICKS(800));
     }
     if (board->trx_hl >= 0) {
         esp_err_t err = sa818_set_hl(true);
@@ -183,11 +183,18 @@ esp_err_t sa818_init(const osvx_board_t *board)
     if (err != ESP_OK) return err;
 
     char resp[96];
-    if (sa818_command("AT+DMOCONNECT", resp, sizeof(resp), 500) == ESP_OK &&
-        response_ok(resp)) {
-        s_present = true;
-        ESP_LOGI(TAG, "SA818/SA868 detected (%s)", resp);
-    } else {
+    for (int attempt = 0; attempt < 5; attempt++) {
+        err = sa818_command("AT+DMOCONNECT", resp, sizeof(resp), 800);
+        if (err == ESP_OK && response_ok(resp)) {
+            s_present = true;
+            ESP_LOGI(TAG, "SA818/SA868 detected (%s)", resp);
+            break;
+        }
+        if (attempt < 4) {
+            vTaskDelay(pdMS_TO_TICKS(200));
+        }
+    }
+    if (!s_present) {
         ESP_LOGW(TAG, "SA818/SA868 not responding on GPIO%d/%d",
                  board->trx_tx, board->trx_rx);
     }

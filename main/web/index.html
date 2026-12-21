@@ -37,20 +37,39 @@
 
   <main>
     <section id="tab-status">
+      <p id="status-error" class="warn hidden" role="status">Не вдалося оновити стан вузла. Показано попередні дані.</p>
       <div class="cards">
         <article class="card">
-          <h2>Трансивер</h2>
+          <h2>Рефлектор</h2>
           <dl>
             <dt>Позивний</dt><dd id="st-callsign">—</dd>
             <dt>Рефлектор</dt><dd id="st-reflector">—</dd>
             <dt>Стан</dt><dd id="st-state">—</dd>
             <dt>ТГ</dt><dd id="st-tg">—</dd>
             <dt>Вузлів</dt><dd id="st-nodes">—</dd>
-            <dt>Хто говорить</dt><dd id="st-talker">—</dd>
           </dl>
         </article>
         <article class="card">
-          <h2>Мережа</h2>
+          <h2>Рація → рефлектор</h2>
+          <dl>
+            <dt>SQL (радіоприйом)</dt><dd id="st-sql">—</dd>
+            <dt>Аудіо на рефлектор</dt><dd id="st-local-audio">—</dd>
+            <dt>Кадри відправлено</dt><dd id="st-local-frames">—</dd>
+          </dl>
+        </article>
+        <article class="card">
+          <h2>Рефлектор → рація</h2>
+          <dl>
+            <dt>Хто говорить</dt><dd id="st-talker">—</dd>
+            <dt>PTT (радіопередача)</dt><dd id="st-ptt">—</dd>
+            <dt>Пакети отримано</dt><dd id="st-remote-packets">—</dd>
+            <dt>Кадри декодовано</dt><dd id="st-remote-frames">—</dd>
+            <dt>Помилки декодування</dt><dd id="st-decode-errors">—</dd>
+          </dl>
+          <p class="status-hint">Лічильники від початку роботи; вони не показують якість звуку.</p>
+        </article>
+        <article class="card">
+          <h2>Мережа та плата</h2>
           <dl>
             <dt>Wi-Fi</dt><dd id="st-wifi">—</dd>
             <dt>SSID</dt><dd id="st-ssid">—</dd>
@@ -58,11 +77,6 @@
             <dt>Сигнал</dt><dd id="st-rssi">—</dd>
             <dt>Плата</dt><dd id="st-board">—</dd>
             <dt>SA818</dt><dd id="st-sa818">—</dd>
-            <dt>SQL (радіоприйом)</dt><dd id="st-sql">—</dd>
-            <dt>PTT (радіопередача)</dt><dd id="st-ptt">—</dd>
-            <dt>Аудіо на рефлектор</dt><dd id="st-local-audio">—</dd>
-            <dt>Аудіо з рефлектора (пакети / декодовано)</dt><dd id="st-remote-audio">—</dd>
-            <dt>Кадри передано / помилки декодування</dt><dd id="st-audio-counters">—</dd>
           </dl>
         </article>
         <article class="card">

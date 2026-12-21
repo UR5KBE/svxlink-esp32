@@ -5,8 +5,8 @@
  *   I2S      external codec at 48 kHz (esp32dr and similar boards)
  *   DAC/ADC  built-in 8-bit DAC + ADC (kv4p HT), sampled at 16 kHz
  *
- * Both backends exchange 20 ms Opus frames at 16 kHz. The KV4P path uses
- * IMA ADPCM frames at 16 kHz internally and keeps the reflector Opus at 16 kHz.
+ * Both backends exchange 20 ms Opus frames at 16 kHz. The KV4P ADC provides
+ * PCM directly; its DAC path uses internal IMA ADPCM frames.
  */
 #include <math.h>
 #include <stdio.h>
@@ -394,8 +394,6 @@ static void tx_task(void *arg)
     static int16_t pcm16[OPUS_FRAME];
     static int16_t radio_pcm[NATIVE_FRAME];
     static int16_t dtmf_pcm[NATIVE_FRAME / 2];
-    static int16_t decoded_adpcm[NATIVE_FRAME];
-    static uint8_t adpcm[ADPCM_IMA_FRAME_BYTES];
     uint8_t opus[400];
     radio_gate_t gate = {0};
     bool sending = false;
@@ -440,19 +438,8 @@ static void tx_task(void *arg)
         dtmf_was_allowed = dtmf_allowed;
 
         if (native_audio && samples > 0) {
-            size_t encoded = adpcm_ima_encode(radio_pcm, NATIVE_FRAME,
-                                              adpcm, sizeof(adpcm));
-            size_t decoded = encoded == sizeof(adpcm)
-                                 ? adpcm_ima_decode(adpcm, encoded,
-                                                    decoded_adpcm, NATIVE_FRAME)
-                                 : 0;
-            if (decoded != NATIVE_FRAME) {
-                ESP_LOGE(TAG, "ADPCM encode/decode failed");
-                samples = 0;
-            } else {
-                memcpy(pcm16, decoded_adpcm, sizeof(pcm16));
-                samples = OPUS_FRAME;
-            }
+            memcpy(pcm16, radio_pcm, sizeof(pcm16));
+            samples = OPUS_FRAME;
         } else if (!native_audio && samples > 0) {
             size_t pcm16_samples = audio_downsample_48k_to_16k(
                 pcm48, (size_t)samples, pcm16);
@@ -522,7 +509,6 @@ static void rx_task(void *arg)
     static int16_t pcm16[OPUS_FRAME];
     static int16_t pcm48[960];
     rx_item_t item;
-    static int16_t radio_pcm[NATIVE_FRAME];
     static int16_t decoded_adpcm[NATIVE_FRAME];
     static uint8_t adpcm[ADPCM_IMA_FRAME_BYTES];
     radio_gate_t gate = {0};

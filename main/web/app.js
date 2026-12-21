@@ -140,10 +140,13 @@ async function refreshStatus() {
     if (err.status === 401) {
       stopStatus();
       showLogin();
+    } else {
+      $("status-error").classList.remove("hidden");
     }
     return false;
   }
 
+  $("status-error").classList.add("hidden");
   const cfg = st.config || {};
   const rf = st.reflector || {};
   const wifi = st.wifi || {};
@@ -153,7 +156,15 @@ async function refreshStatus() {
   $("st-callsign").textContent = cfg.callsign || "—";
   $("st-reflector").textContent = cfg.server ?
     `${cfg.server}:${cfg.port}` : "не налаштовано";
-  $("st-state").textContent = rf.state || "—";
+  const reflectorStates = {
+    idle: "Немає з'єднання",
+    connecting: "Підключення…",
+    proto: "Узгодження протоколу…",
+    auth: "Авторизація…",
+  };
+  $("st-state").textContent = rf.connected && rf.authenticated ? "Авторизовано" :
+    (rf.state === "ready" ? "Немає з'єднання" :
+      (reflectorStates[rf.state] || rf.state || "—"));
   $("st-tg").textContent = rf.tg || cfg.tg || "—";
   $("st-nodes").textContent = rf.nodes != null ? rf.nodes : "—";
   $("st-talker").textContent = rf.remote_tx ? (rf.talker || "TX") : "—";
@@ -164,16 +175,16 @@ async function refreshStatus() {
   $("st-ip").textContent = wifi.ip || "—";
   $("st-rssi").textContent = wifi.connected ? `${wifi.rssi} dBm` : "—";
   $("st-board").textContent = st.board_variant || cfg.board || "—";
-  $("st-sa818").textContent = st.sa818 ? "є" : "немає";
+  $("st-sa818").textContent = st.sa818 ? "відповідає" : "не відповідає";
   $("st-sql").textContent = radio.sql_gpio >= 0 ?
     `GPIO${radio.sql_gpio}: ${radio.sql_open ? "відкритий" : "закритий"}` : "не задано";
   $("st-ptt").textContent = radio.ptt_gpio >= 0 ?
     `GPIO${radio.ptt_gpio}: ${radio.ptt_active ? "активний" : "вимкнений"}` : "не задано";
-  $("st-local-audio").textContent = radio.local_audio ? "активне" : "немає";
-  $("st-remote-audio").textContent =
-    `${radio.remote_packets_received || 0} / ${radio.remote_frames_decoded || 0}`;
-  $("st-audio-counters").textContent =
-    `${radio.local_frames_sent || 0} / ${radio.remote_decode_errors || 0}`;
+  $("st-local-audio").textContent = radio.local_audio ? "відправляється" : "не відправляється";
+  $("st-local-frames").textContent = radio.local_frames_sent ?? "—";
+  $("st-remote-packets").textContent = radio.remote_packets_received ?? "—";
+  $("st-remote-frames").textContent = radio.remote_frames_decoded ?? "—";
+  $("st-decode-errors").textContent = radio.remote_decode_errors ?? "—";
 
   $("st-uptime").textContent = fmtUptime(st.uptime);
   $("st-heap").textContent = fmtBytes(st.heap);

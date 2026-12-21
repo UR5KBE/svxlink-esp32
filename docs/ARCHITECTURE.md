@@ -36,7 +36,7 @@
 | `wifi` | IDF | обробка Wi-Fi-подій |
 | `reflector_tcp` | 6 | TCP-контроль, handshake, keepalive |
 | `reflector_udp` | 6 | прийом UDP-аудіо, heartbeat |
-| `audio_tx` | 7 | I2S or 16 kHz ADC → IMA ADPCM when DAC/ADC → 16 kHz Opus → reflector |
+| `audio_tx` | 7 | I2S or 16 kHz ADC → PCM → 16 kHz Opus → reflector |
 | `audio_rx` | 7 | reflector → 16 kHz Opus decode → I2S or 16 kHz IMA ADPCM → DAC |
 | `web` | IDF | HTTP-сервер |
 | `cli` | 3 | UART-консоль |
@@ -48,7 +48,7 @@
 ### TX (передача в ефір)
 
 ```
-SA818 audio ──ADC 16 kHz──► IMA ADPCM frame ──► PCM 16 kHz ──►
+SA818 audio ──ADC 16 kHz──► PCM 16 kHz ──►
    Opus 16 kHz, 20 ms/320 samples ──►
    reflector_udp ──UDP──► SvxReflector
 ```
@@ -63,12 +63,13 @@ SvxReflector ──UDP──► reflector_udp ──Opus 16 kHz──► opus_co
    IMA ADPCM frame ──► PCM 16 kHz ──► DAC ──► SA818 input
 ```
 
-On the DAC/ADC backend, IMA ADPCM is an internal 16 kHz radio-side frame
-format (320 samples/20 ms); the analog ADC/DAC remains PCM. Each ADPCM frame
-has a 4-byte little-endian predictor/index header and 4-bit IMA nibbles.
-SvxReflector carries mono Opus frames at 16 kHz (320 samples/20 ms),
-typically at 20 kbit/s or 32 kbit/s.
-```
+On the DAC/ADC backend, IMA ADPCM is an internal 16 kHz frame format used
+only in the reflector-to-radio direction (320 samples/20 ms); the analog
+ADC/DAC remains PCM. Each ADPCM frame has a 4-byte little-endian
+predictor/index header and 4-bit IMA nibbles.
+The Opus encoder and decoder in this firmware use mono 16 kHz PCM
+(320 samples/20 ms). Opus packets can be decoded at a different supported
+sample rate.
 
 Якщо надходить аудіо від іншого вузла, локальний TX блокується
 (напівдуплекс), поки не прийде `MsgTalkerStop` + flush.
