@@ -11,6 +11,7 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
@@ -72,6 +73,7 @@ enum {
 #define UDP_TX_MAX         512
 #define CONNECT_TIMEOUT_S  6
 #define HEARTBEAT_MS       4000
+#define TG_IDLE_TIMEOUT_MS 60000
 
 typedef enum {
     ST_IDLE = 0,
@@ -97,6 +99,8 @@ static int64_t           s_last_hb_ms;
 static int64_t           s_connect_at_ms;
 static int               s_errno;
 static volatile bool     s_remote_tx;
+static atomic_uint       s_selected_tg;
+static atomic_uint       s_last_activity_ms;
 
 static reflector_status_t s_status;
 static reflector_rx_cb_t  s_rx_cb;
@@ -119,6 +123,11 @@ static bool is_local_talker(const char *callsign)
 static int64_t now_ms(void)
 {
     return esp_timer_get_time() / 1000;
+}
+
+void reflector_note_activity(void)
+{
+    atomic_store(&s_last_activity_ms, (uint32_t)now_ms());
 }
 
 static uint16_t rd16(const uint8_t *p)
@@ -358,7 +367,11 @@ int reflector_send_audio(const uint8_t *opus, size_t len)
     wr16(pkt + 4, __atomic_fetch_add(&s_udp_seq, 1, __ATOMIC_RELAXED));
     wr16(pkt + 6, (uint16_t)len);
     memcpy(pkt + 8, opus, len);
-    return udp_send(pkt, len + 8);
+    int rc = udp_send(pkt, len + 8);
+    if (rc >= 0) {
+        reflector_note_activity();
+    }
+    return rc;
 }
 
 static int send_audio_control(uint16_t type)
@@ -489,9 +502,10 @@ static void handle_frame(uint16_t type, const uint8_t *body, size_t len)
         send_node_info();
         {
             const osvx_config_t *cfg = settings_get();
-            if (cfg->tg > 0) {
-                send_select_tg(cfg->tg);
-            }
+            send_select_tg(cfg->tg);
+            atomic_store(&s_selected_tg, cfg->tg);
+            s_status.tg = cfg->tg;
+            reflector_note_activity();
             send_tg_monitor();
         }
         udp_send_heartbeat();
@@ -536,6 +550,7 @@ static void handle_frame(uint16_t type, const uint8_t *body, size_t len)
         bool local_talker = is_local_talker(s_status.talker);
         s_remote_tx = !local_talker;
         s_status.remote_tx = !local_talker;
+        reflector_note_activity();
         ESP_LOGI(TAG, "talker start TG %u: %s", (unsigned)tg, s_status.talker);
         break;
     }
@@ -606,6 +621,7 @@ static void handle_udp(const uint8_t *pkt, size_t len)
         if (8 + n > len) {
             break;
         }
+        reflector_note_activity();
         if (s_rx_cb) {
             s_rx_cb(pkt + 8, n, s_rx_arg);
         }
@@ -877,8 +893,17 @@ static void reflector_task(void *arg)
             send_msg(MSG_HEARTBEAT, NULL, 0);
         }
 
+        if (s_state == ST_READY &&
+            atomic_load(&s_selected_tg) != 0 &&
+            (uint32_t)now_ms() - atomic_load(&s_last_activity_ms) >=
+                TG_IDLE_TIMEOUT_MS) {
+            send_select_tg(0);
+            atomic_store(&s_selected_tg, 0);
+            s_status.tg = 0;
+            ESP_LOGI(TAG, "idle for 60 seconds; switched to TG 0 monitoring");
+        }
+
         s_status.authenticated = (s_state == ST_READY);
-        s_status.tg = settings_get()->tg;
         s_status.client_id = s_client_id;
         s_status.last_error = s_errno;
         snprintf(s_status.state, sizeof(s_status.state), "%s",
@@ -934,6 +959,9 @@ esp_err_t reflector_select_tg(uint32_t tg)
 {
     if (s_state == ST_READY) {
         send_select_tg(tg);
+        atomic_store(&s_selected_tg, tg);
+        s_status.tg = tg;
+        reflector_note_activity();
     }
     return ESP_OK;
 }
@@ -954,7 +982,7 @@ void reflector_get_status(reflector_status_t *st)
         return;
     }
     *st = s_status;
-    st->tg = settings_get()->tg;
+    st->tg = atomic_load(&s_selected_tg);
 }
 
 bool reflector_ready(void)

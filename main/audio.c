@@ -504,6 +504,9 @@ static void tx_task(void *arg)
         bool phys = ptt_physical_pressed();
         uint64_t now = (uint64_t)(esp_timer_get_time() / 1000);
         bool connected = reflector_ready();
+        if (sql || phys) {
+            reflector_note_activity();
+        }
         radio_gate_local_input(&gate, sql || phys, now);
         bool may_send = radio_gate_local_active(&gate, now, connected,
                                                 reflector_remote_tx() || ptt_get());

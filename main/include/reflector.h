@@ -28,6 +28,7 @@ esp_err_t reflector_restart(void);
 
 esp_err_t reflector_select_tg(uint32_t tg);
 esp_err_t reflector_set_monitor(const uint32_t *tgs, int count);
+void reflector_note_activity(void);
 
 void reflector_get_status(reflector_status_t *st);
 bool reflector_ready(void);
