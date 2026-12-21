@@ -78,7 +78,7 @@ nav { display: flex; flex-wrap: wrap; gap: 6px; }
 
 .tab:hover { border-color: var(--border); }
 .tab.active { background: var(--accent); color: #06231c; font-weight: 600; }
-.tab.danger { color: var(--danger); }
+.tab.danger { background: var(--danger); color: #fff; }
 
 main { padding: 22px; max-width: 1120px; margin: 0 auto; }
 
