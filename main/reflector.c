@@ -298,19 +298,16 @@ static void send_node_info(void)
     send_msg(MSG_NODE_INFO_V2, body, n + 2);
 }
 
-static void send_select_tg(uint32_t tg)
+static int send_select_tg(uint32_t tg)
 {
     uint8_t body[4];
     wr32(body, tg);
-    send_msg(MSG_SELECT_TG, body, sizeof(body));
+    return send_msg(MSG_SELECT_TG, body, sizeof(body));
 }
 
-static void send_tg_monitor(void)
+static int send_tg_monitor(void)
 {
     const osvx_config_t *cfg = settings_get();
-    if (cfg->monitor_count <= 0) {
-        return;
-    }
     uint8_t body[2 + OSVX_MAX_MONITOR * 4];
     wr16(body, (uint16_t)cfg->monitor_count);
     size_t off = 2;
@@ -318,7 +315,7 @@ static void send_tg_monitor(void)
         wr32(body + off, cfg->monitor[i]);
         off += 4;
     }
-    send_msg(MSG_TG_MONITOR, body, off);
+    return send_msg(MSG_TG_MONITOR, body, off);
 }
 
 /* ------------------------------------------------------------------ */
@@ -502,11 +499,14 @@ static void handle_frame(uint16_t type, const uint8_t *body, size_t len)
         send_node_info();
         {
             const osvx_config_t *cfg = settings_get();
-            send_select_tg(cfg->tg);
-            atomic_store(&s_selected_tg, cfg->tg);
-            s_status.tg = cfg->tg;
-            reflector_note_activity();
-            send_tg_monitor();
+            if (send_select_tg(cfg->tg) >= 0) {
+                atomic_store(&s_selected_tg, cfg->tg);
+                s_status.tg = cfg->tg;
+                reflector_note_activity();
+            }
+            if (send_tg_monitor() < 0) {
+                ESP_LOGW(TAG, "failed to send talkgroup monitor list");
+            }
         }
         udp_send_heartbeat();
         break;
@@ -550,6 +550,10 @@ static void handle_frame(uint16_t type, const uint8_t *body, size_t len)
         bool local_talker = is_local_talker(s_status.talker);
         s_remote_tx = !local_talker;
         s_status.remote_tx = !local_talker;
+        if (!local_talker && atomic_load(&s_selected_tg) == 0) {
+            atomic_store(&s_selected_tg, tg);
+            s_status.tg = tg;
+        }
         reflector_note_activity();
         ESP_LOGI(TAG, "talker start TG %u: %s", (unsigned)tg, s_status.talker);
         break;
@@ -897,10 +901,13 @@ static void reflector_task(void *arg)
             atomic_load(&s_selected_tg) != 0 &&
             (uint32_t)now_ms() - atomic_load(&s_last_activity_ms) >=
                 TG_IDLE_TIMEOUT_MS) {
-            send_select_tg(0);
-            atomic_store(&s_selected_tg, 0);
-            s_status.tg = 0;
-            ESP_LOGI(TAG, "idle for 60 seconds; switched to TG 0 monitoring");
+            if (send_select_tg(0) >= 0) {
+                atomic_store(&s_selected_tg, 0);
+                s_status.tg = 0;
+                ESP_LOGI(TAG, "idle for 60 seconds; switched to TG 0 monitoring");
+            } else {
+                ESP_LOGW(TAG, "failed to switch to TG 0; will retry");
+            }
         }
 
         s_status.authenticated = (s_state == ST_READY);
@@ -958,7 +965,10 @@ esp_err_t reflector_restart(void)
 esp_err_t reflector_select_tg(uint32_t tg)
 {
     if (s_state == ST_READY) {
-        send_select_tg(tg);
+        int rc = send_select_tg(tg);
+        if (rc < 0) {
+            return ESP_FAIL;
+        }
         atomic_store(&s_selected_tg, tg);
         s_status.tg = tg;
         reflector_note_activity();
@@ -971,7 +981,7 @@ esp_err_t reflector_set_monitor(const uint32_t *tgs, int count)
     (void)tgs;
     (void)count;
     if (s_state == ST_READY) {
-        send_tg_monitor();
+        return send_tg_monitor() < 0 ? ESP_FAIL : ESP_OK;
     }
     return ESP_OK;
 }
