@@ -88,6 +88,10 @@ static volatile int s_rx_tail;
 static portMUX_TYPE s_ring_lock = portMUX_INITIALIZER_UNLOCKED;
 
 static atomic_bool s_local_active;
+static atomic_uint s_local_frames_sent;
+static atomic_uint s_remote_packets_received;
+static atomic_uint s_remote_frames_decoded;
+static atomic_uint s_remote_decode_errors;
 
 /* DTMF command buffer */
 static char s_dtmf[12];
@@ -280,6 +284,9 @@ void audio_play_opus(const uint8_t *data, size_t len, void *arg)
     if (len > RXQ_MAX || (len > 0 && data == NULL)) {
         return;
     }
+    if (len > 0) {
+        atomic_fetch_add(&s_remote_packets_received, 1);
+    }
     rx_item_t item = {0};
     item.len = (uint16_t)len;
     if (len > 0) {
@@ -394,38 +401,44 @@ static void tx_task(void *arg)
     uint8_t opus[400];
     radio_gate_t gate = {0};
     bool sending = false;
+    bool dtmf_was_allowed = false;
 
     ESP_LOGI(TAG, "audio TX task started");
     while (s_running) {
         int samples = 0;
-        bool sql = ptt_sql_open();
-        bool dtmf_allowed = sql && settings_get()->dtmf_enable;
 
         if (s_backend == OSVX_AUDIO_I2S) {
             int n = read_i2s(pcm48, OPUS_FRAME, 200);
             if (n > 0) {
                 samples = n;
-                if (dtmf_allowed) {
-                    dtmf_from_48k(pcm48, samples, tmp8);
-                }
             }
         } else if (s_backend == OSVX_AUDIO_DAC_ADC) {
             mic_frame_t frame;
             if (xQueueReceive(s_micq, &frame, pdMS_TO_TICKS(60)) == pdTRUE) {
                 memcpy(pcm48, frame.pcm, sizeof(frame.pcm));
                 samples = NATIVE_FRAME;
-                if (dtmf_allowed) {
-                    dtmf_feed(pcm48, samples);
-                }
             }
         } else {
             vTaskDelay(pdMS_TO_TICKS(100));
             continue;
         }
 
-        if (!dtmf_allowed) {
-            reset_dtmf_command();
+        bool sql = ptt_sql_open();
+        bool dtmf_allowed = sql && settings_get()->dtmf_enable;
+        if (dtmf_allowed && samples > 0) {
+            if (s_backend == OSVX_AUDIO_I2S) {
+                dtmf_from_48k(pcm48, samples, tmp8);
+            } else {
+                dtmf_feed(pcm48, samples);
+            }
         }
+        if (!dtmf_allowed) {
+            if (dtmf_was_allowed) {
+                reset_dtmf_command();
+            }
+        }
+        dtmf_was_allowed = dtmf_allowed;
+
         bool phys = ptt_physical_pressed();
         uint64_t now = (uint64_t)(esp_timer_get_time() / 1000);
         bool connected = reflector_ready();
@@ -465,6 +478,7 @@ static void tx_task(void *arg)
             } else {
                 sending = true;
                 atomic_store(&s_local_active, true);
+                atomic_fetch_add(&s_local_frames_sent, 1);
             }
         } else {
             ESP_LOGE(TAG, "Opus encode failed: %d", enc);
@@ -506,6 +520,7 @@ static void rx_task(void *arg)
             } else {
                 int n = opus_codec_decode(item.data, item.len, pcm48, OPUS_FRAME);
                 if (n > 0 && s_running && reflector_ready()) {
+                    atomic_fetch_add(&s_remote_frames_decoded, 1);
                     radio_gate_remote_audio(&gate, (uint64_t)(esp_timer_get_time() / 1000));
                     ptt_set(true);
                     apply_gain(pcm48, n);
@@ -515,6 +530,7 @@ static void rx_task(void *arg)
                         rx_ring_push(pcm48, n);
                     }
                 } else if (n <= 0) {
+                    atomic_fetch_add(&s_remote_decode_errors, 1);
                     ESP_LOGW(TAG, "Opus decode failed: %d", n);
                 }
             }
@@ -778,4 +794,24 @@ void audio_stop(void)
 bool audio_local_sending(void)
 {
     return atomic_load(&s_local_active);
+}
+
+uint32_t audio_local_frames_sent(void)
+{
+    return atomic_load(&s_local_frames_sent);
+}
+
+uint32_t audio_remote_packets_received(void)
+{
+    return atomic_load(&s_remote_packets_received);
+}
+
+uint32_t audio_remote_frames_decoded(void)
+{
+    return atomic_load(&s_remote_frames_decoded);
+}
+
+uint32_t audio_remote_decode_errors(void)
+{
+    return atomic_load(&s_remote_decode_errors);
 }

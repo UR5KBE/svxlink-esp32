@@ -170,6 +170,10 @@ async function refreshStatus() {
   $("st-ptt").textContent = radio.ptt_gpio >= 0 ?
     `GPIO${radio.ptt_gpio}: ${radio.ptt_active ? "активний" : "вимкнений"}` : "не задано";
   $("st-local-audio").textContent = radio.local_audio ? "активне" : "немає";
+  $("st-remote-audio").textContent =
+    `${radio.remote_packets_received || 0} / ${radio.remote_frames_decoded || 0}`;
+  $("st-audio-counters").textContent =
+    `${radio.local_frames_sent || 0} / ${radio.remote_decode_errors || 0}`;
 
   $("st-uptime").textContent = fmtUptime(st.uptime);
   $("st-heap").textContent = fmtBytes(st.heap);

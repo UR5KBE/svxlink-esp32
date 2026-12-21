@@ -328,6 +328,13 @@ static esp_err_t h_status(httpd_req_t *req)
     cJSON_AddBoolToObject(radio, "sql_open", ptt_sql_open());
     cJSON_AddBoolToObject(radio, "ptt_active", ptt_get());
     cJSON_AddBoolToObject(radio, "local_audio", audio_local_sending());
+    cJSON_AddNumberToObject(radio, "local_frames_sent", audio_local_frames_sent());
+    cJSON_AddNumberToObject(radio, "remote_packets_received",
+                            audio_remote_packets_received());
+    cJSON_AddNumberToObject(radio, "remote_frames_decoded",
+                            audio_remote_frames_decoded());
+    cJSON_AddNumberToObject(radio, "remote_decode_errors",
+                            audio_remote_decode_errors());
 
     cJSON *wifi = cJSON_AddObjectToObject(r, "wifi");
     cJSON_AddBoolToObject(wifi, "connected", wifi_mgr_is_connected());
