@@ -199,7 +199,7 @@ static esp_err_t handle_file(httpd_req_t *req, const uint8_t *start,
                              const uint8_t *end, const char *type)
 {
     httpd_resp_set_type(req, type);
-    httpd_resp_set_hdr(req, "Cache-Control", "max-age=3600");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     return httpd_resp_send(req, (const char *)start, end - start);
 }
 

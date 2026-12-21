@@ -58,6 +58,7 @@ typedef struct {
 
 typedef struct {
     int16_t pcm[NATIVE_FRAME];
+    bool sql_open;
 } mic_frame_t;
 
 static const osvx_board_t *s_board;
@@ -98,6 +99,64 @@ static char s_dtmf[12];
 static int  s_dtmf_len;
 static bool s_dtmf_armed;
 static int64_t s_dtmf_last_us;
+
+/* KV4P voice conditioning at 16 kHz. */
+static float s_dc_alpha;
+static float s_dc_state;
+
+typedef struct {
+    float hp_s1, hp_s2, x1, y1, gain;
+} rx_voice_t;
+static rx_voice_t s_rx_voice;
+
+#define RX_HP_B0  0.95124542f
+#define RX_HP_B1 -1.90249084f
+#define RX_HP_B2  0.95124542f
+#define RX_HP_A1 -1.90011242f
+#define RX_HP_A2  0.90486927f
+#define RX_DE_B0  0.55857897f
+#define RX_DE_B1 -0.19756946f
+#define RX_DE_POLE 0.95000000f
+#define RX_LIMIT 30000.0f
+#define RX_LIMIT_RELEASE 0.000780945f
+
+static void voice_filters_init(void)
+{
+    s_dc_alpha = 1.0f - expf(-1.0f /
+                 (16000.0f * (0.25f / logf(2.0f))));
+    s_dc_state = 0.0f;
+    memset(&s_rx_voice, 0, sizeof(s_rx_voice));
+    s_rx_voice.gain = 1.0f;
+}
+
+static int16_t dc_remove(int16_t input)
+{
+    s_dc_state = s_dc_alpha * (float)input +
+                 (1.0f - s_dc_alpha) * s_dc_state;
+    return (int16_t)((float)input - s_dc_state);
+}
+
+static int16_t rx_voice_process(int16_t input)
+{
+    float x = (float)input;
+    float hp = RX_HP_B0 * x + s_rx_voice.hp_s1;
+    s_rx_voice.hp_s1 = RX_HP_B1 * x - RX_HP_A1 * hp + s_rx_voice.hp_s2;
+    s_rx_voice.hp_s2 = RX_HP_B2 * x - RX_HP_A2 * hp;
+
+    float y = RX_DE_B0 * hp + RX_DE_B1 * s_rx_voice.x1 +
+              RX_DE_POLE * s_rx_voice.y1;
+    s_rx_voice.x1 = hp;
+    s_rx_voice.y1 = y;
+
+    float magnitude = fabsf(y);
+    float target_gain = magnitude > RX_LIMIT ? RX_LIMIT / magnitude : 1.0f;
+    s_rx_voice.gain = fminf(target_gain, s_rx_voice.gain +
+                            RX_LIMIT_RELEASE * (1.0f - s_rx_voice.gain));
+    y *= s_rx_voice.gain;
+    if (y > INT16_MAX) y = INT16_MAX;
+    if (y < INT16_MIN) y = INT16_MIN;
+    return (int16_t)lroundf(y);
+}
 
 /* ------------------------------------------------------------------ */
 /* Resampling helpers                                                  */
@@ -328,8 +387,7 @@ static void io_task(void *arg)
     (void)arg;
     static int16_t mic[NATIVE_FRAME];
     int mic_len = 0;
-    float mic_dc = 0.0f;
-    bool mic_dc_ready = false;
+    bool mic_sql_open = false;
     bool adc_error = false;
     TickType_t last_wake = xTaskGetTickCount();
 
@@ -348,18 +406,13 @@ static void io_task(void *arg)
                         ESP_LOGI(TAG, "ADC sampling recovered");
                         adc_error = false;
                     }
-                    if (!mic_dc_ready) {
-                        mic_dc = (float)raw;
-                        mic_dc_ready = true;
-                    }
-                    int32_t centered = raw - (int32_t)mic_dc;
-                    int32_t scaled = centered * 16;
-                    if (scaled > INT16_MAX) scaled = INT16_MAX;
-                    if (scaled < INT16_MIN) scaled = INT16_MIN;
-                    mic_dc += ((float)raw - mic_dc) * (1.0f / 2048.0f);
-                    mic[mic_len++] = (int16_t)scaled;
+                    mic_sql_open |= ptt_sql_open();
+                    int32_t scaled = (int32_t)dc_remove((int16_t)raw) * 16;
+                    if (scaled > RX_LIMIT) scaled = RX_LIMIT;
+                    if (scaled < -RX_LIMIT) scaled = -RX_LIMIT;
+                    mic[mic_len++] = rx_voice_process((int16_t)scaled);
                     if (mic_len == NATIVE_FRAME) {
-                        mic_frame_t frame;
+                        mic_frame_t frame = { .sql_open = mic_sql_open };
                         memcpy(frame.pcm, mic, sizeof(frame.pcm));
                         if (xQueueSend(s_micq, &frame, 0) != pdTRUE) {
                             mic_frame_t drop;
@@ -367,6 +420,7 @@ static void io_task(void *arg)
                             xQueueSend(s_micq, &frame, 0);
                         }
                         mic_len = 0;
+                        mic_sql_open = false;
                     }
                 } else if (!adc_error) {
                     ESP_LOGE(TAG, "ADC sample failed");
@@ -403,25 +457,27 @@ static void tx_task(void *arg)
     while (s_running) {
         int samples = 0;
         bool native_audio = false;
+        bool sql = false;
 
         if (s_backend == OSVX_AUDIO_I2S) {
             int n = read_i2s(pcm48, 960, 200);
             if (n > 0) {
                 samples = n;
             }
+            sql = ptt_sql_open();
         } else if (s_backend == OSVX_AUDIO_DAC_ADC) {
             mic_frame_t frame;
             if (xQueueReceive(s_micq, &frame, pdMS_TO_TICKS(60)) == pdTRUE) {
                 memcpy(radio_pcm, frame.pcm, sizeof(frame.pcm));
                 samples = NATIVE_FRAME;
                 native_audio = true;
+                sql = frame.sql_open;
             }
         } else {
             vTaskDelay(pdMS_TO_TICKS(100));
             continue;
         }
 
-        bool sql = ptt_sql_open();
         bool dtmf_allowed = sql && settings_get()->dtmf_enable;
         if (dtmf_allowed && samples > 0) {
             if (native_audio) {
@@ -737,6 +793,7 @@ esp_err_t audio_init(const osvx_board_t *board)
     }
 
     dtmf_init(on_dtmf, NULL);
+    voice_filters_init();
 
     esp_err_t err = opus_codec_init(OPUS_RATE);
     if (err != ESP_OK) {
