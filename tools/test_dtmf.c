@@ -76,6 +76,10 @@ int main(void)
     int16_t native[160];
     int16_t wideband[960];
     int16_t restored[160];
+    int16_t native16[320];
+    int16_t wideband16[960];
+    int16_t restored16[320];
+    int16_t dtmf_rate[160];
     for (int i = 0; i < 160; i++) {
         native[i] = (int16_t)(i * 100 - 8000);
     }
@@ -85,6 +89,16 @@ int main(void)
     assert(audio_downsample_48k_to_8k(wideband, 960, restored) == 160);
     assert(restored[0] >= native[0] && restored[0] <= native[1]);
     assert(restored[159] == native[159]);
+
+    for (int i = 0; i < 320; i++) {
+        native16[i] = 1000;
+    }
+    audio_upsample_16k_to_48k(native16, 320, wideband16);
+    assert(wideband16[0] == 1000 && wideband16[959] == 1000);
+    assert(audio_downsample_48k_to_16k(wideband16, 960, restored16) == 320);
+    assert(restored16[0] == 1000 && restored16[319] == 1000);
+    assert(audio_downsample_16k_to_8k(native16, 320, dtmf_rate) == 160);
+    assert(dtmf_rate[0] == 1000 && dtmf_rate[159] == 1000);
 
     dtmf_init(on_digit, NULL);
     feed_tone('5', 120, 7000);

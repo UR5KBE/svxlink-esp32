@@ -3,10 +3,10 @@
  *
  * Two hardware backends:
  *   I2S      external codec at 48 kHz (esp32dr and similar boards)
- *   DAC/ADC  built-in 8-bit DAC + ADC (kv4p HT), sampled at 8 kHz
+ *   DAC/ADC  built-in 8-bit DAC + ADC (kv4p HT), sampled at 16 kHz
  *
- * Both backends exchange 20 ms Opus frames at 48 kHz; the KV4P 8 kHz
- * ADC/DAC path is resampled at the reflector boundary.
+ * Both backends exchange 20 ms Opus frames at 48 kHz. The KV4P path uses
+ * IMA ADPCM frames at 16 kHz internally and resamples at the reflector edge.
  */
 #include <math.h>
 #include <stdio.h>
@@ -26,6 +26,7 @@
 
 #include "audio.h"
 #include "audio_resample.h"
+#include "adpcm_ima.h"
 #include "dtmf.h"
 #include "opensvx.h"
 #include "opus_codec.h"
@@ -38,18 +39,14 @@ static const char *TAG = OSVX_TAG;
 
 #define OPUS_RATE       48000
 #define OPUS_FRAME      960
-#define NATIVE_RATE     8000
-#define NATIVE_FRAME    160
+#define NATIVE_RATE     16000
+#define NATIVE_FRAME    320
 #define RXQ_DEPTH       12
 #define RXQ_MAX         512
 #define DTMF_COMMAND_TIMEOUT_US (5000000LL)
 #define DTMF_COMMAND_MAX_DIGITS 10
 
-/* DAC/ADC backend timing. One tick is 1 ms (CONFIG_FREERTOS_HZ=1000) and
- * carries NATIVE_RATE/1000 samples. The step is slightly shorter than a real
- * sample period so the task finishes each tick early and the idle task still
- * gets CPU time for the task watchdog. */
-#define IO_STEP_US      120
+/* DAC/ADC backend timing: 16 samples per 1 ms FreeRTOS tick. */
 #define IO_PER_TICK     (NATIVE_RATE / 1000)
 #define RX_RING         (NATIVE_FRAME * 8)
 
@@ -82,7 +79,7 @@ static TaskHandle_t  s_rx_task;
 static TaskHandle_t  s_io_task;
 static atomic_bool s_running;
 
-/* Decoded 8 kHz audio waiting for the DAC, written by the RX task and read by
+/* Decoded 16 kHz audio waiting for the DAC, written by the RX task and read by
  * the I/O task. Guarded by a spinlock because both run on different cores. */
 static int16_t s_rxring[RX_RING];
 static volatile int s_rx_head;
@@ -117,6 +114,12 @@ static void dtmf_from_48k(const int16_t *pcm, int n, int16_t *tmp)
     }
     downsample6(pcm, n, tmp);
     dtmf_feed(tmp, (size_t)(n / 6));
+}
+
+static void dtmf_from_16k(const int16_t *pcm, int n, int16_t *tmp)
+{
+    size_t count = audio_downsample_16k_to_8k(pcm, (size_t)n, tmp);
+    dtmf_feed(tmp, count);
 }
 
 /* ------------------------------------------------------------------ */
@@ -317,12 +320,8 @@ static int read_i2s(int16_t *pcm, int samples, int timeout_ms)
 /* Tasks                                                               */
 /* ------------------------------------------------------------------ */
 
-/*
- * Single 8 kHz I/O task for the DAC/ADC backend. It writes one DAC sample and
- * reads one ADC sample every IO_STEP_US, then waits for the next 1 ms tick.
- * Having one task do both keeps the sample clocks aligned and leaves GPIO
- * interrupts and the idle task enough CPU time.
- */
+/* Keep ADC and DAC sampling aligned at 16 kHz, spacing each tick's samples
+ * evenly to leave CPU time for GPIO interrupts and the idle task. */
 static void io_task(void *arg)
 {
     (void)arg;
@@ -331,11 +330,11 @@ static void io_task(void *arg)
     float mic_dc = 0.0f;
     bool mic_dc_ready = false;
     bool adc_error = false;
-    int64_t next_us = esp_timer_get_time();
     TickType_t last_wake = xTaskGetTickCount();
 
     ESP_LOGI(TAG, "audio I/O task started (%d Hz)", NATIVE_RATE);
     while (s_running) {
+        int64_t tick_start_us = esp_timer_get_time();
         for (int i = 0; i < IO_PER_TICK; i++) {
             int16_t sample = 0;
             rx_ring_pop(&sample);
@@ -374,12 +373,11 @@ static void io_task(void *arg)
                 }
             }
 
-            next_us += IO_STEP_US;
-            int64_t now = esp_timer_get_time();
-            if (next_us > now) {
-                esp_rom_delay_us((uint32_t)(next_us - now));
-            } else if (now - next_us > 20000) {
-                next_us = now;      /* resynchronise after a long stall */
+            int64_t target_us = tick_start_us +
+                                (int64_t)(i * 1000) / IO_PER_TICK;
+            int64_t now_us = esp_timer_get_time();
+            if (target_us > now_us) {
+                esp_rom_delay_us((uint32_t)(target_us - now_us));
             }
         }
 
@@ -392,7 +390,10 @@ static void tx_task(void *arg)
 {
     (void)arg;
     static int16_t pcm48[OPUS_FRAME];
-    static int16_t tmp8[NATIVE_FRAME];
+    static int16_t radio_pcm[NATIVE_FRAME];
+    static int16_t dtmf_pcm[NATIVE_FRAME / 2];
+    static int16_t decoded_adpcm[NATIVE_FRAME];
+    static uint8_t adpcm[ADPCM_IMA_FRAME_BYTES];
     uint8_t opus[400];
     radio_gate_t gate = {0};
     bool sending = false;
@@ -411,7 +412,7 @@ static void tx_task(void *arg)
         } else if (s_backend == OSVX_AUDIO_DAC_ADC) {
             mic_frame_t frame;
             if (xQueueReceive(s_micq, &frame, pdMS_TO_TICKS(60)) == pdTRUE) {
-                memcpy(tmp8, frame.pcm, sizeof(frame.pcm));
+                memcpy(radio_pcm, frame.pcm, sizeof(frame.pcm));
                 samples = NATIVE_FRAME;
                 native_audio = true;
             }
@@ -424,9 +425,9 @@ static void tx_task(void *arg)
         bool dtmf_allowed = sql && settings_get()->dtmf_enable;
         if (dtmf_allowed && samples > 0) {
             if (native_audio) {
-                dtmf_feed(tmp8, NATIVE_FRAME);
+                dtmf_from_16k(radio_pcm, NATIVE_FRAME, dtmf_pcm);
             } else {
-                dtmf_from_48k(pcm48, samples, tmp8);
+                dtmf_from_48k(pcm48, samples, dtmf_pcm);
             }
         }
         if (!dtmf_allowed) {
@@ -437,8 +438,19 @@ static void tx_task(void *arg)
         dtmf_was_allowed = dtmf_allowed;
 
         if (native_audio && samples > 0) {
-            audio_upsample_8k_to_48k(tmp8, NATIVE_FRAME, pcm48);
-            samples = OPUS_FRAME;
+            size_t encoded = adpcm_ima_encode(radio_pcm, NATIVE_FRAME,
+                                              adpcm, sizeof(adpcm));
+            size_t decoded = encoded == sizeof(adpcm)
+                                 ? adpcm_ima_decode(adpcm, encoded,
+                                                    decoded_adpcm, NATIVE_FRAME)
+                                 : 0;
+            if (decoded != NATIVE_FRAME) {
+                ESP_LOGE(TAG, "ADPCM encode/decode failed");
+                samples = 0;
+            } else {
+                audio_upsample_16k_to_48k(decoded_adpcm, NATIVE_FRAME, pcm48);
+                samples = OPUS_FRAME;
+            }
         }
 
         bool phys = ptt_physical_pressed();
@@ -503,7 +515,9 @@ static void rx_task(void *arg)
     (void)arg;
     static int16_t pcm48[OPUS_FRAME];
     rx_item_t item;
-    static int16_t pcm8[NATIVE_FRAME];
+    static int16_t radio_pcm[NATIVE_FRAME];
+    static int16_t decoded_adpcm[NATIVE_FRAME];
+    static uint8_t adpcm[ADPCM_IMA_FRAME_BYTES];
     radio_gate_t gate = {0};
     bool flush_pending = false;
 
@@ -530,10 +544,20 @@ static void rx_task(void *arg)
                     if (s_backend == OSVX_AUDIO_I2S) {
                         write_i2s(pcm48, n);
                     } else if (s_backend == OSVX_AUDIO_DAC_ADC) {
-                        int pcm8_samples = (int)audio_downsample_48k_to_8k(
-                            pcm48, (size_t)n, pcm8);
-                        if (pcm8_samples > 0) {
-                            rx_ring_push(pcm8, pcm8_samples);
+                        size_t radio_samples = audio_downsample_48k_to_16k(
+                            pcm48, (size_t)n, radio_pcm);
+                        if (radio_samples == NATIVE_FRAME) {
+                            size_t encoded = adpcm_ima_encode(
+                                radio_pcm, radio_samples, adpcm, sizeof(adpcm));
+                            size_t decoded = encoded == sizeof(adpcm)
+                                ? adpcm_ima_decode(adpcm, encoded,
+                                                   decoded_adpcm, NATIVE_FRAME)
+                                : 0;
+                            if (decoded == NATIVE_FRAME) {
+                                rx_ring_push(decoded_adpcm, (int)decoded);
+                            } else {
+                                ESP_LOGE(TAG, "ADPCM encode/decode failed");
+                            }
                         }
                     }
                 } else if (n <= 0) {
@@ -762,7 +786,7 @@ esp_err_t audio_start(void)
         }
     }
     /* The I/O task must own CPU1 so the network stack on CPU0 is never
-     * delayed by the 8 kHz sample loop. */
+     * delayed by the 16 kHz sample loop. */
     if (s_backend == OSVX_AUDIO_DAC_ADC) {
         if (xTaskCreatePinnedToCore(io_task, "audio_io", 4096, NULL, 9,
                                     &s_io_task, 1) != pdPASS) {

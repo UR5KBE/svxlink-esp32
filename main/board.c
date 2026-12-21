@@ -59,7 +59,7 @@ static const osvx_board_t s_boards[] = {
         .ptt_active_high = false,
         .sql_active_high = false,
         .led_active_high = true,
-        .sample_rate = 8000,
+        .sample_rate = 16000,
     },
     {
         .name = "kv4p_v2_0c",
@@ -79,7 +79,7 @@ static const osvx_board_t s_boards[] = {
         .ptt_active_high = false,
         .sql_active_high = false,
         .led_active_high = true,
-        .sample_rate = 8000,
+        .sample_rate = 16000,
     },
     {
         .name = "kv4p_v2_0d",
@@ -99,7 +99,7 @@ static const osvx_board_t s_boards[] = {
         .ptt_active_high = false,
         .sql_active_high = false,
         .led_active_high = true,
-        .sample_rate = 8000,
+        .sample_rate = 16000,
     },
     {
         .name = "generic",

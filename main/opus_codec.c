@@ -1,8 +1,7 @@
 /*
  * OpenSVX - Opus codec wrapper
  *
- * SvxReflector carries Opus packets in 20 ms frames. We always encode at
- * The selected rate is 8 kHz for the built-in ADC/DAC or 48 kHz for I2S.
+ * SvxReflector carries mono Opus packets at 48 kHz in 20 ms frames.
  */
 #include <string.h>
 

@@ -16,12 +16,15 @@ jobs:
       image: espressif/idf:v5.3.2
     steps:
       - uses: actions/checkout@v4
-      - name: Test radio state control
+      - name: Test audio codecs and radio state control
         run: |
           cc -std=c11 -Wall -Wextra -Werror -I main/include \
             tools/test_dtmf.c main/dtmf.c main/audio_resample.c \
             -lm -o /tmp/test-dtmf
           /tmp/test-dtmf
+          cc -std=c11 -Wall -Wextra -Werror -I main/include \
+            tools/test_adpcm_ima.c main/adpcm_ima.c -lm -o /tmp/test-adpcm-ima
+          /tmp/test-adpcm-ima
           cc -std=c11 -Wall -Wextra -Werror -I main/include \
             tools/test_radio_gate.c main/radio_gate.c -o /tmp/test-radio-gate
           /tmp/test-radio-gate
