@@ -31,6 +31,7 @@
 #include "opensvx.h"
 #include "reflector.h"
 #include "settings.h"
+#include "talkgroup.h"
 
 static const char *TAG = OSVX_TAG;
 
@@ -73,7 +74,6 @@ enum {
 #define UDP_TX_MAX         512
 #define CONNECT_TIMEOUT_S  6
 #define HEARTBEAT_MS       4000
-#define TG_IDLE_TIMEOUT_MS 60000
 
 typedef enum {
     ST_IDLE = 0,
@@ -88,6 +88,7 @@ static volatile reflector_state_t s_state;
 static int               s_tcp_fd = -1;
 static int               s_udp_fd = -1;
 static SemaphoreHandle_t s_io_lock;
+static SemaphoreHandle_t s_tg_lock;
 static TaskHandle_t      s_task;
 static struct sockaddr_in s_server;
 static bool              s_have_server;
@@ -99,8 +100,8 @@ static int64_t           s_last_hb_ms;
 static int64_t           s_connect_at_ms;
 static int               s_errno;
 static volatile bool     s_remote_tx;
-static atomic_uint       s_selected_tg;
-static atomic_uint       s_last_activity_ms;
+static uint32_t          s_remote_tg;
+static talkgroup_t       s_tg;
 
 static reflector_status_t s_status;
 static reflector_rx_cb_t  s_rx_cb;
@@ -127,7 +128,7 @@ static int64_t now_ms(void)
 
 void reflector_note_activity(void)
 {
-    atomic_store(&s_last_activity_ms, (uint32_t)now_ms());
+    talkgroup_activity(&s_tg, (uint32_t)now_ms());
 }
 
 static uint16_t rd16(const uint8_t *p)
@@ -298,8 +299,9 @@ static void send_node_info(void)
     send_msg(MSG_NODE_INFO_V2, body, n + 2);
 }
 
-static int send_select_tg(uint32_t tg)
+static int send_select_tg(uint32_t tg, void *arg)
 {
+    (void)arg;
     uint8_t body[4];
     wr32(body, tg);
     return send_msg(MSG_SELECT_TG, body, sizeof(body));
@@ -357,6 +359,17 @@ int reflector_send_audio(const uint8_t *opus, size_t len)
     }
     if (!reflector_ready()) {
         return -ENOTCONN;
+    }
+    if (atomic_load(&s_tg.selected) == 0) {
+        if (xSemaphoreTake(s_tg_lock, pdMS_TO_TICKS(1000)) != pdTRUE) {
+            return -EBUSY;
+        }
+        int rc = talkgroup_local_start(&s_tg, settings_get()->tg,
+                                       (uint32_t)now_ms(), send_select_tg, NULL);
+        xSemaphoreGive(s_tg_lock);
+        if (rc < 0) {
+            return rc;
+        }
     }
     uint8_t pkt[UDP_TX_MAX];
     wr16(pkt, UDP_AUDIO);
@@ -499,10 +512,8 @@ static void handle_frame(uint16_t type, const uint8_t *body, size_t len)
         send_node_info();
         {
             const osvx_config_t *cfg = settings_get();
-            if (send_select_tg(cfg->tg) >= 0) {
-                atomic_store(&s_selected_tg, cfg->tg);
-                s_status.tg = cfg->tg;
-                reflector_note_activity();
+            if (reflector_select_tg(cfg->tg) != ESP_OK) {
+                ESP_LOGW(TAG, "failed to select initial talkgroup");
             }
             if (send_tg_monitor() < 0) {
                 ESP_LOGW(TAG, "failed to send talkgroup monitor list");
@@ -545,27 +556,60 @@ static void handle_frame(uint16_t type, const uint8_t *body, size_t len)
             break;
         }
         uint32_t tg = rd32(body);
+        char callsign[sizeof(s_status.talker)];
         off = 4;
-        read_str(body, len, &off, s_status.talker, sizeof(s_status.talker));
-        bool local_talker = is_local_talker(s_status.talker);
-        s_remote_tx = !local_talker;
-        s_status.remote_tx = !local_talker;
-        if (!local_talker && atomic_load(&s_selected_tg) == 0) {
-            atomic_store(&s_selected_tg, tg);
-            s_status.tg = tg;
+        if (!read_str(body, len, &off, callsign, sizeof(callsign))) {
+            break;
         }
-        reflector_note_activity();
+        if (!is_local_talker(callsign)) {
+            if (xSemaphoreTake(s_tg_lock, pdMS_TO_TICKS(1000)) != pdTRUE) {
+                ESP_LOGW(TAG, "cannot select monitored TG %u: lock busy", (unsigned)tg);
+                break;
+            }
+            int rc = talkgroup_remote_start(&s_tg, tg, (uint32_t)now_ms(),
+                                            send_select_tg, NULL);
+            xSemaphoreGive(s_tg_lock);
+            if (rc < 0) {
+                ESP_LOGW(TAG, "failed to select monitored TG %u", (unsigned)tg);
+                break;
+            }
+            if (rc == 0) {
+                break;
+            }
+            s_remote_tg = tg;
+            s_remote_tx = true;
+            s_status.remote_tx = true;
+        } else if (tg != atomic_load(&s_tg.selected)) {
+            break;
+        }
+        snprintf(s_status.talker, sizeof(s_status.talker), "%s", callsign);
         ESP_LOGI(TAG, "talker start TG %u: %s", (unsigned)tg, s_status.talker);
         break;
     }
 
     case MSG_TALKER_STOP: {
+        if (len < 6) {
+            break;
+        }
+        uint32_t tg = rd32(body);
+        char callsign[sizeof(s_status.talker)];
         off = 4;
-        read_str(body, len, &off, s_status.talker, sizeof(s_status.talker));
-        s_remote_tx = false;
-        s_status.remote_tx = false;
-        ESP_LOGI(TAG, "talker stop: %s", s_status.talker);
-        s_status.talker[0] = '\0';
+        if (!read_str(body, len, &off, callsign, sizeof(callsign))) {
+            break;
+        }
+        if (s_remote_tx && tg == s_remote_tg &&
+            strcasecmp(callsign, s_status.talker) == 0) {
+            s_remote_tx = false;
+            s_status.remote_tx = false;
+            s_remote_tg = 0;
+            s_status.talker[0] = '\0';
+            reflector_note_activity();
+        } else if (is_local_talker(callsign) &&
+                   strcasecmp(callsign, s_status.talker) == 0) {
+            s_status.talker[0] = '\0';
+            reflector_note_activity();
+        }
+        ESP_LOGI(TAG, "talker stop TG %u: %s", (unsigned)tg, callsign);
         break;
     }
 
@@ -667,6 +711,7 @@ void reflector_disconnect(void)
     s_status.authenticated = false;
     s_status.remote_tx = false;
     s_remote_tx = false;
+    s_remote_tg = 0;
     s_status.talker[0] = '\0';
     s_connect_at_ms = now_ms() + (int64_t)s_backoff_s * 1000;
     if (s_backoff_s < 30) {
@@ -897,15 +942,18 @@ static void reflector_task(void *arg)
             send_msg(MSG_HEARTBEAT, NULL, 0);
         }
 
-        if (s_state == ST_READY &&
-            atomic_load(&s_selected_tg) != 0 &&
-            (uint32_t)now_ms() - atomic_load(&s_last_activity_ms) >=
-                TG_IDLE_TIMEOUT_MS) {
-            if (send_select_tg(0) >= 0) {
-                atomic_store(&s_selected_tg, 0);
-                s_status.tg = 0;
+        if (s_state == ST_READY && atomic_load(&s_tg.selected) != 0 &&
+            xSemaphoreTake(s_tg_lock, pdMS_TO_TICKS(20)) == pdTRUE) {
+            int result = talkgroup_timeout(&s_tg, (uint32_t)now_ms(),
+                                           send_select_tg, NULL);
+            xSemaphoreGive(s_tg_lock);
+            if (result > 0) {
+                s_remote_tx = false;
+                s_status.remote_tx = false;
+                s_remote_tg = 0;
+                s_status.talker[0] = '\0';
                 ESP_LOGI(TAG, "idle for 60 seconds; switched to TG 0 monitoring");
-            } else {
+            } else if (result < 0) {
                 ESP_LOGW(TAG, "failed to switch to TG 0; will retry");
             }
         }
@@ -930,6 +978,12 @@ esp_err_t reflector_init(void)
     if (s_io_lock == NULL) {
         s_io_lock = xSemaphoreCreateMutex();
         if (s_io_lock == NULL) {
+            return ESP_ERR_NO_MEM;
+        }
+    }
+    if (s_tg_lock == NULL) {
+        s_tg_lock = xSemaphoreCreateMutex();
+        if (s_tg_lock == NULL) {
             return ESP_ERR_NO_MEM;
         }
     }
@@ -965,13 +1019,15 @@ esp_err_t reflector_restart(void)
 esp_err_t reflector_select_tg(uint32_t tg)
 {
     if (s_state == ST_READY) {
-        int rc = send_select_tg(tg);
+        if (xSemaphoreTake(s_tg_lock, pdMS_TO_TICKS(1000)) != pdTRUE) {
+            return ESP_ERR_TIMEOUT;
+        }
+        int rc = talkgroup_select(&s_tg, tg, (uint32_t)now_ms(),
+                                  send_select_tg, NULL);
+        xSemaphoreGive(s_tg_lock);
         if (rc < 0) {
             return ESP_FAIL;
         }
-        atomic_store(&s_selected_tg, tg);
-        s_status.tg = tg;
-        reflector_note_activity();
     }
     return ESP_OK;
 }
@@ -992,7 +1048,7 @@ void reflector_get_status(reflector_status_t *st)
         return;
     }
     *st = s_status;
-    st->tg = atomic_load(&s_selected_tg);
+    st->tg = atomic_load(&s_tg.selected);
 }
 
 bool reflector_ready(void)

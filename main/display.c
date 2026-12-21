@@ -238,7 +238,7 @@ static void display_task(void *arg)
         lcd_text(4, ty, line, 2, COLOR_FG);
         ty += 24;
 
-        snprintf(line, sizeof(line), "TG: %u", (unsigned)settings_get()->tg);
+        snprintf(line, sizeof(line), "TG: %u", (unsigned)st.tg);
         lcd_text(4, ty, line, 2, COLOR_FG);
         ty += 24;
 

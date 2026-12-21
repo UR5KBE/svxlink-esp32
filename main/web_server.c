@@ -421,9 +421,16 @@ static esp_err_t h_config_post(httpd_req_t *req)
                   old.trx_ctcss_rx != cfg->trx_ctcss_rx;
 
     if (old.tg != cfg->tg) {
-        reflector_select_tg(cfg->tg);
+        if (reflector_select_tg(cfg->tg) != ESP_OK) {
+            return send_error(req, "503 Service Unavailable",
+                              "config saved; failed to select talkgroup");
+        }
     }
     if (!reboot) {
+        if (reflector_set_monitor(cfg->monitor, cfg->monitor_count) != ESP_OK) {
+            return send_error(req, "503 Service Unavailable",
+                              "config saved; failed to update monitor list");
+        }
         sa818_apply();
     }
 

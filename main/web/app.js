@@ -172,7 +172,7 @@ async function refreshStatus() {
   $("st-state").textContent = rf.connected && rf.authenticated ? "Авторизовано" :
     (rf.state === "ready" ? "Немає з'єднання" :
       (reflectorStates[rf.state] || rf.state || "—"));
-  $("st-tg").textContent = rf.tg || cfg.tg || "—";
+  $("st-tg").textContent = rf.tg ?? "—";
   $("st-nodes").textContent = rf.nodes != null ? rf.nodes : "—";
   $("st-talker").textContent = rf.talker || "—";
 

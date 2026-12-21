@@ -28,6 +28,9 @@ jobs:
           cc -std=c11 -Wall -Wextra -Werror -I main/include \
             tools/test_radio_gate.c main/radio_gate.c -o /tmp/test-radio-gate
           /tmp/test-radio-gate
+          cc -std=c11 -Wall -Wextra -Werror -I main/include \
+            tools/test_talkgroup.c main/talkgroup.c -o /tmp/test-talkgroup
+          /tmp/test-talkgroup
           cc -std=c11 -Wall -Wextra -Werror -I tools/test_stubs -I main/include \
             tools/test_ptt.c main/ptt.c main/board.c -o /tmp/test-ptt
           /tmp/test-ptt
