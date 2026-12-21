@@ -40,6 +40,8 @@ static const char *TAG = OSVX_TAG;
 #define NATIVE_FRAME    160
 #define RXQ_DEPTH       12
 #define RXQ_MAX         512
+#define DTMF_COMMAND_TIMEOUT_US (5000000LL)
+#define DTMF_COMMAND_MAX_DIGITS 10
 
 /* DAC/ADC backend timing. One tick is 1 ms (CONFIG_FREERTOS_HZ=1000) and
  * carries NATIVE_RATE/1000 samples. The step is slightly shorter than a real
@@ -90,6 +92,8 @@ static atomic_bool s_local_active;
 /* DTMF command buffer */
 static char s_dtmf[12];
 static int  s_dtmf_len;
+static bool s_dtmf_armed;
+static int64_t s_dtmf_last_us;
 
 /* ------------------------------------------------------------------ */
 /* Resampling helpers                                                  */
@@ -125,30 +129,62 @@ static void on_dtmf(char digit, void *arg)
     (void)arg;
     osvx_config_t *cfg = settings_mut();
     if (!cfg->dtmf_enable) {
+        s_dtmf_len = 0;
+        s_dtmf_armed = false;
         return;
     }
 
     if (digit == '*') {
         s_dtmf_len = 0;
+        s_dtmf_armed = true;
+        s_dtmf_last_us = esp_timer_get_time();
         return;
     }
+    if (!s_dtmf_armed) {
+        return;
+    }
+    int64_t now_us = esp_timer_get_time();
+    if (now_us - s_dtmf_last_us > DTMF_COMMAND_TIMEOUT_US) {
+        s_dtmf_len = 0;
+        s_dtmf_armed = false;
+        return;
+    }
+    s_dtmf_last_us = now_us;
     if (digit == '#') {
-        if (s_dtmf_len > 0) {
+        if (s_dtmf_len > 0 && s_dtmf_len <= DTMF_COMMAND_MAX_DIGITS) {
             s_dtmf[s_dtmf_len] = '\0';
-            uint32_t tg = (uint32_t)strtoul(s_dtmf, NULL, 10);
-            if (tg > 0) {
+            char *end = NULL;
+            unsigned long tg = strtoul(s_dtmf, &end, 10);
+            if (end != s_dtmf && *end == '\0' && tg > 0 && tg <= UINT32_MAX) {
                 cfg->tg = tg;
                 settings_save();
-                reflector_select_tg(tg);
+                esp_err_t err = reflector_select_tg((uint32_t)tg);
+                if (err != ESP_OK) {
+                    ESP_LOGW(TAG, "DTMF TG select failed: %s",
+                             esp_err_to_name(err));
+                }
                 ESP_LOGI(TAG, "DTMF: select TG %u", (unsigned)tg);
             }
         }
         s_dtmf_len = 0;
+        s_dtmf_armed = false;
         return;
     }
-    if (digit >= '0' && digit <= '9' && s_dtmf_len < (int)sizeof(s_dtmf) - 1) {
+    if (digit >= '0' && digit <= '9' &&
+        s_dtmf_len < DTMF_COMMAND_MAX_DIGITS) {
         s_dtmf[s_dtmf_len++] = digit;
+        return;
     }
+    s_dtmf_len = 0;
+    s_dtmf_armed = false;
+}
+
+static void reset_dtmf_command(void)
+{
+    s_dtmf_len = 0;
+    s_dtmf_armed = false;
+    s_dtmf_last_us = 0;
+    dtmf_reset();
 }
 
 /* ------------------------------------------------------------------ */
@@ -362,26 +398,34 @@ static void tx_task(void *arg)
     ESP_LOGI(TAG, "audio TX task started");
     while (s_running) {
         int samples = 0;
+        bool sql = ptt_sql_open();
+        bool dtmf_allowed = sql && settings_get()->dtmf_enable;
 
         if (s_backend == OSVX_AUDIO_I2S) {
             int n = read_i2s(pcm48, OPUS_FRAME, 200);
             if (n > 0) {
                 samples = n;
-                dtmf_from_48k(pcm48, samples, tmp8);
+                if (dtmf_allowed) {
+                    dtmf_from_48k(pcm48, samples, tmp8);
+                }
             }
         } else if (s_backend == OSVX_AUDIO_DAC_ADC) {
             mic_frame_t frame;
             if (xQueueReceive(s_micq, &frame, pdMS_TO_TICKS(60)) == pdTRUE) {
                 memcpy(pcm48, frame.pcm, sizeof(frame.pcm));
                 samples = NATIVE_FRAME;
-                dtmf_feed(pcm48, samples);
+                if (dtmf_allowed) {
+                    dtmf_feed(pcm48, samples);
+                }
             }
         } else {
             vTaskDelay(pdMS_TO_TICKS(100));
             continue;
         }
 
-        bool sql = ptt_sql_open();
+        if (!dtmf_allowed) {
+            reset_dtmf_command();
+        }
         bool phys = ptt_physical_pressed();
         uint64_t now = (uint64_t)(esp_timer_get_time() / 1000);
         bool connected = reflector_ready();

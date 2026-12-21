@@ -73,7 +73,7 @@ static void cfg_defaults(osvx_config_t *c)
     c->port = 5300;
     c->tg = 0;
     c->volume = 70;
-    c->dtmf_enable = true;
+    c->dtmf_enable = false;
     c->ap_fallback = true;
     c->trx_bw = 0;
     c->trx_squelch = 1;
@@ -229,6 +229,7 @@ static cJSON *cfg_to_json(const osvx_config_t *c, bool include_secrets)
 {
     cJSON *r = cJSON_CreateObject();
 
+    cJSON_AddNumberToObject(r, "schema", 2);
     cJSON_AddStringToObject(r, "board", c->board);
     cJSON_AddStringToObject(r, "callsign", c->callsign);
     j_str(r, "auth_key", c->auth_key, include_secrets);
@@ -474,11 +475,17 @@ esp_err_t settings_load(void)
 
     cfg_defaults(&s_cfg);
     cfg_parse(&s_cfg, root);
+    int schema = 0;
+    bool migrate_dtmf = !j_int(root, "schema", &schema) || schema < 2;
+    if (migrate_dtmf) {
+        s_cfg.dtmf_enable = false;
+        ESP_LOGW(TAG, "DTMF control disabled during config migration; enable it explicitly if needed");
+    }
     cJSON_Delete(root);
 
     resolve_board();
     ensure_ap_credentials();
-    return ESP_OK;
+    return migrate_dtmf ? settings_save() : ESP_OK;
 }
 
 esp_err_t settings_save(void)

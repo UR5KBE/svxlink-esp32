@@ -1,17 +1,14 @@
 /*
  * OpenSVX - DTMF detector
  *
- * Eight Goertzel filters over 25 ms blocks of 8 kHz audio. A digit is
- * reported once, and must disappear for two blocks before the same digit
- * can be reported again.
+ * Eight Goertzel filters over 25 ms blocks of 8 kHz audio. A digit must be
+ * spectrally dominant in two consecutive blocks and disappear for two blocks
+ * before the same digit can be reported again.
  */
 #include <math.h>
 #include <string.h>
 
-#include "esp_log.h"
-
 #include "dtmf.h"
-#include "opensvx.h"
 
 #define DTMF_RATE   8000
 #define DTMF_BLOCK  205        /* ~25.6 ms */
@@ -35,6 +32,8 @@ static int16_t  s_block[DTMF_BLOCK];
 static size_t   s_fill;
 static char     s_last;
 static int      s_release;
+static char     s_candidate;
+static int      s_candidate_blocks;
 
 static dtmf_cb_t s_cb;
 static void     *s_arg;
@@ -55,6 +54,8 @@ void dtmf_reset(void)
     s_fill = 0;
     s_last = 0;
     s_release = 0;
+    s_candidate = 0;
+    s_candidate_blocks = 0;
 }
 
 static char detect_block(void)
@@ -83,9 +84,20 @@ static char detect_block(void)
     }
 
     int row = 0, col = 0;
+    float row_second = 0.0f, col_second = 0.0f;
     for (int i = 1; i < 4; i++) {
-        if (power[i] > power[row]) row = i;
-        if (power[4 + i] > power[4 + col]) col = i;
+        if (power[i] > power[row]) {
+            row_second = power[row];
+            row = i;
+        } else if (power[i] > row_second) {
+            row_second = power[i];
+        }
+        if (power[4 + i] > power[4 + col]) {
+            col_second = power[4 + col];
+            col = i;
+        } else if (power[4 + i] > col_second) {
+            col_second = power[4 + i];
+        }
     }
 
     float limit = (float)total * 0.05f;
@@ -93,10 +105,16 @@ static char detect_block(void)
         return 0;
     }
 
-    /* Twist check: neither group may dominate by more than ~10 dB. */
+    /* Reject broadband/noisy blocks without a clear row and column. */
+    if (power[row] < row_second * 6.3f ||
+        power[4 + col] < col_second * 6.3f) {
+        return 0;
+    }
+
+    /* Twist check: neither tone may dominate by more than ~8 dB. */
     float lo = power[row];
     float hi = power[4 + col];
-    if (lo > hi * 10.0f || hi > lo * 10.0f) {
+    if (lo > hi * 6.3f || hi > lo * 6.3f) {
         return 0;
     }
     return k_map[row][col];
@@ -106,6 +124,8 @@ static void process_block(void)
 {
     char digit = detect_block();
     if (digit == 0) {
+        s_candidate = 0;
+        s_candidate_blocks = 0;
         if (s_release < 2) {
             s_release++;
         } else {
@@ -114,6 +134,17 @@ static void process_block(void)
         return;
     }
 
+    if (digit != s_candidate) {
+        s_candidate = digit;
+        s_candidate_blocks = 1;
+        return;
+    }
+    if (s_candidate_blocks < 2) {
+        s_candidate_blocks++;
+    }
+    if (s_candidate_blocks < 2) {
+        return;
+    }
     if (digit == s_last) {
         return;
     }
