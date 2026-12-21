@@ -19,7 +19,8 @@ jobs:
       - name: Test radio state control
         run: |
           cc -std=c11 -Wall -Wextra -Werror -I main/include \
-            tools/test_dtmf.c main/dtmf.c -lm -o /tmp/test-dtmf
+            tools/test_dtmf.c main/dtmf.c main/audio_resample.c \
+            -lm -o /tmp/test-dtmf
           /tmp/test-dtmf
           cc -std=c11 -Wall -Wextra -Werror -I main/include \
             tools/test_radio_gate.c main/radio_gate.c -o /tmp/test-radio-gate

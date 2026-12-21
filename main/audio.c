@@ -5,7 +5,8 @@
  *   I2S      external codec at 48 kHz (esp32dr and similar boards)
  *   DAC/ADC  built-in 8-bit DAC + ADC (kv4p HT), sampled at 8 kHz
  *
- * Both backends use 20 ms Opus frames at their native sample rate.
+ * Both backends exchange 20 ms Opus frames at 48 kHz; the KV4P 8 kHz
+ * ADC/DAC path is resampled at the reflector boundary.
  */
 #include <math.h>
 #include <stdio.h>
@@ -24,6 +25,7 @@
 #include "freertos/task.h"
 
 #include "audio.h"
+#include "audio_resample.h"
 #include "dtmf.h"
 #include "opensvx.h"
 #include "opus_codec.h"
@@ -105,14 +107,7 @@ static int64_t s_dtmf_last_us;
 
 static void downsample6(const int16_t *in, int n_in, int16_t *out)
 {
-    int n = n_in / 6;
-    for (int i = 0; i < n; i++) {
-        int32_t acc = 0;
-        for (int k = 0; k < 6; k++) {
-            acc += in[i * 6 + k];
-        }
-        out[i] = (int16_t)(acc / 6);
-    }
+    audio_downsample_48k_to_8k(in, (size_t)n_in, out);
 }
 
 static void dtmf_from_48k(const int16_t *pcm, int n, int16_t *tmp)
@@ -406,6 +401,7 @@ static void tx_task(void *arg)
     ESP_LOGI(TAG, "audio TX task started");
     while (s_running) {
         int samples = 0;
+        bool native_audio = false;
 
         if (s_backend == OSVX_AUDIO_I2S) {
             int n = read_i2s(pcm48, OPUS_FRAME, 200);
@@ -415,8 +411,9 @@ static void tx_task(void *arg)
         } else if (s_backend == OSVX_AUDIO_DAC_ADC) {
             mic_frame_t frame;
             if (xQueueReceive(s_micq, &frame, pdMS_TO_TICKS(60)) == pdTRUE) {
-                memcpy(pcm48, frame.pcm, sizeof(frame.pcm));
+                memcpy(tmp8, frame.pcm, sizeof(frame.pcm));
                 samples = NATIVE_FRAME;
+                native_audio = true;
             }
         } else {
             vTaskDelay(pdMS_TO_TICKS(100));
@@ -426,10 +423,10 @@ static void tx_task(void *arg)
         bool sql = ptt_sql_open();
         bool dtmf_allowed = sql && settings_get()->dtmf_enable;
         if (dtmf_allowed && samples > 0) {
-            if (s_backend == OSVX_AUDIO_I2S) {
-                dtmf_from_48k(pcm48, samples, tmp8);
+            if (native_audio) {
+                dtmf_feed(tmp8, NATIVE_FRAME);
             } else {
-                dtmf_feed(pcm48, samples);
+                dtmf_from_48k(pcm48, samples, tmp8);
             }
         }
         if (!dtmf_allowed) {
@@ -438,6 +435,11 @@ static void tx_task(void *arg)
             }
         }
         dtmf_was_allowed = dtmf_allowed;
+
+        if (native_audio && samples > 0) {
+            audio_upsample_8k_to_48k(tmp8, NATIVE_FRAME, pcm48);
+            samples = OPUS_FRAME;
+        }
 
         bool phys = ptt_physical_pressed();
         uint64_t now = (uint64_t)(esp_timer_get_time() / 1000);
@@ -501,6 +503,7 @@ static void rx_task(void *arg)
     (void)arg;
     static int16_t pcm48[OPUS_FRAME];
     rx_item_t item;
+    static int16_t pcm8[NATIVE_FRAME];
     radio_gate_t gate = {0};
     bool flush_pending = false;
 
@@ -527,7 +530,11 @@ static void rx_task(void *arg)
                     if (s_backend == OSVX_AUDIO_I2S) {
                         write_i2s(pcm48, n);
                     } else if (s_backend == OSVX_AUDIO_DAC_ADC) {
-                        rx_ring_push(pcm48, n);
+                        int pcm8_samples = (int)audio_downsample_48k_to_8k(
+                            pcm48, (size_t)n, pcm8);
+                        if (pcm8_samples > 0) {
+                            rx_ring_push(pcm8, pcm8_samples);
+                        }
                     }
                 } else if (n <= 0) {
                     atomic_fetch_add(&s_remote_decode_errors, 1);
@@ -715,8 +722,7 @@ esp_err_t audio_init(const osvx_board_t *board)
 
     dtmf_init(on_dtmf, NULL);
 
-    esp_err_t err = opus_codec_init(s_backend == OSVX_AUDIO_DAC_ADC ?
-                                     NATIVE_RATE : OPUS_RATE);
+    esp_err_t err = opus_codec_init(OPUS_RATE);
     if (err != ESP_OK) {
         return err;
     }

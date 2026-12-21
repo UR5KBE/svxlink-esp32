@@ -36,8 +36,8 @@
 | `wifi` | IDF | обробка Wi-Fi-подій |
 | `reflector_tcp` | 6 | TCP-контроль, handshake, keepalive |
 | `reflector_udp` | 6 | прийом UDP-аудіо, heartbeat |
-| `audio_tx` | 7 | I2S mic → Opus → reflector |
-| `audio_rx` | 7 | reflector → Opus decode → I2S |
+| `audio_tx` | 7 | I2S or ADC → 48 kHz Opus → reflector |
+| `audio_rx` | 7 | reflector → 48 kHz Opus decode → I2S or DAC |
 | `web` | IDF | HTTP-сервер |
 | `cli` | 3 | UART-консоль |
 | `display` | 2 | оновлення екрана |
@@ -48,18 +48,18 @@
 ### TX (передача в ефір)
 
 ```
-MIC ──I2S──► audio_tx ──PCM 20мс──► opus_codec ──Opus──►
+SA818 audio ──ADC 8 kHz──► upsample 48 kHz ──► Opus 20 ms/960 samples ──►
    reflector_udp ──UDP──► SvxReflector
 ```
 
-PTT вмикається, коли відкритий SQL (або VOX) і немає вхідного аудіо.
-Для SA818 PTT — це команда по UART, для решти плат — GPIO.
+Для K4VP HT локальний звук надсилається, поки відкритий SQL і немає
+віддаленого передавання. PTT SA818 керується окремим активним низьким GPIO.
 
 ### RX (прийом з рефлектора)
 
 ```
-SvxReflector ──UDP──► reflector_udp ──Opus──► opus_codec ──PCM──►
-   audio_rx ──I2S──► codec ──► динамік
+SvxReflector ──UDP──► reflector_udp ──Opus──► opus_codec ──PCM 48 kHz──►
+   downsample 8 kHz ──► DAC ──► SA818 audio input
 ```
 
 Якщо надходить аудіо від іншого вузла, локальний TX блокується

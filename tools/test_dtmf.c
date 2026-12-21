@@ -5,6 +5,7 @@
 #include <stdlib.h>
 
 #include "dtmf.h"
+#include "audio_resample.h"
 
 #define SAMPLE_RATE 8000
 #define PI 3.14159265358979323846
@@ -72,6 +73,19 @@ static void feed_silence(size_t count)
 
 int main(void)
 {
+    int16_t native[160];
+    int16_t wideband[960];
+    int16_t restored[160];
+    for (int i = 0; i < 160; i++) {
+        native[i] = (int16_t)(i * 100 - 8000);
+    }
+    audio_upsample_8k_to_48k(native, 160, wideband);
+    assert(wideband[0] == native[0]);
+    assert(wideband[6] == native[1]);
+    assert(audio_downsample_48k_to_8k(wideband, 960, restored) == 160);
+    assert(restored[0] >= native[0] && restored[0] <= native[1]);
+    assert(restored[159] == native[159]);
+
     dtmf_init(on_digit, NULL);
     feed_tone('5', 120, 7000);
     assert(detected_count == 1 && detected[0] == '5');
