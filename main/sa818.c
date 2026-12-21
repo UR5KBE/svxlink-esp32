@@ -76,19 +76,33 @@ static esp_err_t read_response(char *resp, size_t len, int timeout_ms)
 
 esp_err_t sa818_command(const char *cmd, char *resp, size_t len, int timeout_ms)
 {
+    if (resp != NULL && len > 0) {
+        resp[0] = '\0';
+    }
+    if (cmd == NULL || resp == NULL || len == 0 || timeout_ms <= 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
     if (s_lock == NULL) {
         return ESP_ERR_INVALID_STATE;
+    }
+    char line[128];
+    int line_len = snprintf(line, sizeof(line), "%s\r\n", cmd);
+    if (line_len < 0 || (size_t)line_len >= sizeof(line)) {
+        return ESP_ERR_INVALID_SIZE;
     }
     if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(timeout_ms + 500)) != pdTRUE) {
         return ESP_ERR_TIMEOUT;
     }
 
     uart_flush_input(SA818_UART);
-    char line[128];
-    snprintf(line, sizeof(line), "%s\r\n", cmd);
-    uart_write_bytes(SA818_UART, line, strlen(line));
+    int written = uart_write_bytes(SA818_UART, line, (size_t)line_len);
+    esp_err_t err = written == line_len
+        ? uart_wait_tx_done(SA818_UART, pdMS_TO_TICKS(timeout_ms))
+        : ESP_FAIL;
 
-    esp_err_t err = read_response(resp, len, timeout_ms);
+    if (err == ESP_OK) {
+        err = read_response(resp, len, timeout_ms);
+    }
     xSemaphoreGive(s_lock);
 
     if (err == ESP_OK) {
@@ -107,14 +121,28 @@ static bool response_ok(const char *resp)
 
 esp_err_t sa818_init(const osvx_board_t *board)
 {
+    if (board == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (board->trx_tx < 0 || board->trx_rx < 0 ||
+        !GPIO_IS_VALID_OUTPUT_GPIO(board->trx_tx) ||
+        !GPIO_IS_VALID_GPIO(board->trx_rx) ||
+        (board->trx_pd >= 0 && !GPIO_IS_VALID_OUTPUT_GPIO(board->trx_pd)) ||
+        (board->trx_hl >= 0 && !GPIO_IS_VALID_OUTPUT_GPIO(board->trx_hl))) {
+        ESP_LOGE(TAG, "Invalid SA818 UART or control GPIO configuration");
+        return ESP_ERR_INVALID_ARG;
+    }
     s_board = board;
     s_present = false;
 
     if (s_lock == NULL) {
         s_lock = xSemaphoreCreateMutex();
+        if (s_lock == NULL) {
+            return ESP_ERR_NO_MEM;
+        }
     }
 
-    /* Power up the module (kv4p uses a PD pin), then set high power. */
+    /* Power up the module, then select the board's high-power logic level. */
     if (board->trx_pd >= 0) {
         gpio_config_t io = {
             .pin_bit_mask = 1ULL << board->trx_pd,
@@ -123,15 +151,15 @@ esp_err_t sa818_init(const osvx_board_t *board)
             .pull_down_en = GPIO_PULLDOWN_DISABLE,
             .intr_type = GPIO_INTR_DISABLE,
         };
-        gpio_config(&io);
-        gpio_set_level((gpio_num_t)board->trx_pd, 1);
+        esp_err_t err = gpio_config(&io);
+        if (err != ESP_OK) return err;
+        err = gpio_set_level((gpio_num_t)board->trx_pd, 1);
+        if (err != ESP_OK) return err;
         vTaskDelay(pdMS_TO_TICKS(250));
     }
-    sa818_set_hl(true);
-
-    if (board->trx_tx < 0 || board->trx_rx < 0) {
-        ESP_LOGW(TAG, "No SA818 UART pins configured");
-        return ESP_ERR_INVALID_STATE;
+    if (board->trx_hl >= 0) {
+        esp_err_t err = sa818_set_hl(true);
+        if (err != ESP_OK) return err;
     }
 
     const uart_config_t uart_cfg = {
@@ -148,12 +176,15 @@ esp_err_t sa818_init(const osvx_board_t *board)
         ESP_LOGE(TAG, "UART install failed: %s", esp_err_to_name(err));
         return err;
     }
-    ESP_ERROR_CHECK(uart_param_config(SA818_UART, &uart_cfg));
-    ESP_ERROR_CHECK(uart_set_pin(SA818_UART, board->trx_tx, board->trx_rx,
-                                 UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
+    err = uart_param_config(SA818_UART, &uart_cfg);
+    if (err != ESP_OK) return err;
+    err = uart_set_pin(SA818_UART, board->trx_tx, board->trx_rx,
+                       UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+    if (err != ESP_OK) return err;
 
     char resp[96];
-    if (sa818_command("AT+DMOCONNECT", resp, sizeof(resp), 500) == ESP_OK) {
+    if (sa818_command("AT+DMOCONNECT", resp, sizeof(resp), 500) == ESP_OK &&
+        response_ok(resp)) {
         s_present = true;
         ESP_LOGI(TAG, "SA818/SA868 detected (%s)", resp);
     } else {
@@ -175,9 +206,11 @@ esp_err_t sa818_set_hl(bool high)
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
         .intr_type = GPIO_INTR_DISABLE,
     };
-    gpio_config(&io);
-    gpio_set_level((gpio_num_t)s_board->trx_hl, high ? 1 : 0);
-    return ESP_OK;
+    esp_err_t err = gpio_config(&io);
+    if (err != ESP_OK) return err;
+    bool high_power_level = s_board->trx_hl_high_power_level;
+    return gpio_set_level((gpio_num_t)s_board->trx_hl,
+                          high == high_power_level ? 1 : 0);
 }
 
 esp_err_t sa818_set_group(int rx_hz, int tx_hz, int bw, int squelch,
@@ -199,7 +232,7 @@ esp_err_t sa818_set_group(int rx_hz, int tx_hz, int bw, int squelch,
              bw ? 1 : 0, tx_hz / 1000000.0, rx_hz / 1000000.0,
              k_ctcss[ctcss_tx], squelch, k_ctcss[ctcss_rx]);
 
-    char resp[96];
+    char resp[96] = {0};
     esp_err_t err = sa818_command(cmd, resp, sizeof(resp), 1500);
     if (err != ESP_OK || !response_ok(resp)) {
         ESP_LOGE(TAG, "set group failed: %s", resp);
@@ -223,6 +256,10 @@ esp_err_t sa818_set_volume(int level)
 
 esp_err_t sa818_apply(void)
 {
+    if (!s_present) {
+        ESP_LOGW(TAG, "SA818 configuration skipped: module is not responding");
+        return ESP_ERR_INVALID_STATE;
+    }
     const osvx_config_t *cfg = settings_get();
 
     if (cfg->trx_rx_hz <= 0 || cfg->trx_tx_hz <= 0) {
@@ -233,12 +270,22 @@ esp_err_t sa818_apply(void)
     esp_err_t err = sa818_set_group(cfg->trx_rx_hz, cfg->trx_tx_hz,
                                     cfg->trx_bw, cfg->trx_squelch,
                                     cfg->trx_ctcss_tx, cfg->trx_ctcss_rx);
-    if (err == ESP_OK) {
-        sa818_set_volume(cfg->volume / 12 + 1);
-        char resp[96];
-        sa818_command("AT+SETFILTER=1,1,1", resp, sizeof(resp), 500);
+    if (err != ESP_OK) {
+        return err;
     }
-    return err;
+    err = sa818_set_volume(cfg->volume / 12 + 1);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "SA818 volume configuration failed");
+        return err;
+    }
+    char resp[96];
+    err = sa818_command("AT+SETFILTER=1,1,1", resp, sizeof(resp), 500);
+    if (err != ESP_OK || !response_ok(resp)) {
+        ESP_LOGE(TAG, "SA818 filter configuration failed: %s",
+                 err == ESP_OK ? resp : esp_err_to_name(err));
+        return ESP_FAIL;
+    }
+    return ESP_OK;
 }
 
 bool sa818_present(void)

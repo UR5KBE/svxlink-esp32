@@ -71,8 +71,16 @@ void app_main(void)
     }
 
     if (board->trx_tx >= 0 && board->trx_rx >= 0) {
-        if (sa818_init(board) == ESP_OK) {
-            sa818_apply();
+        err = sa818_init(board);
+        if (err == ESP_OK && sa818_present()) {
+            err = sa818_apply();
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "SA818 configuration failed: %s",
+                         esp_err_to_name(err));
+            }
+        } else if (err != ESP_OK) {
+            ESP_LOGW(TAG, "SA818 initialization failed: %s",
+                     esp_err_to_name(err));
         }
     } else {
         ESP_LOGW(TAG, "no SA818 UART configured for this profile");

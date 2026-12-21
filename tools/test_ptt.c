@@ -36,6 +36,9 @@ int main(void)
 {
     const osvx_board_t *board = osvx_board_by_name("kv4p_v1");
     assert(board->ptt == 18 && board->sql == 32 && !board->ptt_active_high);
+    assert(board->trx_tx == 17 && board->trx_rx == 16 && board->trx_pd == 19);
+    assert(board->dac_out == 25 && board->adc_in == 34);
+    assert(board->adc_bias_out == 26 && board->adc_bias_mv == 1750);
     assert(ptt_init(board) == ESP_OK);
     assert(modes[18] == GPIO_MODE_OUTPUT && levels[18] == 1);
     assert(modes[32] == GPIO_MODE_INPUT);
@@ -65,6 +68,8 @@ int main(void)
     assert(ptt_init(&invalid) == ESP_ERR_INVALID_ARG);
     assert(!osvx_board_by_name("kv4p_v2_0c")->ptt_active_high);
     assert(!osvx_board_by_name("kv4p_v2_0d")->ptt_active_high);
+    assert(!osvx_board_by_name("kv4p_v2_0c")->trx_hl_high_power_level);
+    assert(!osvx_board_by_name("kv4p_v2_0d")->trx_hl_high_power_level);
     puts("PTT and SQL tests passed");
     return 0;
 }

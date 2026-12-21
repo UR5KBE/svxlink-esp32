@@ -4,7 +4,8 @@
  * The table below is data-driven so new boards only need a new entry.
  * Pin numbers for kv4p HT come from its GPLv3 hardware description
  * (VanceVagell/kv4p-ht): SA818 UART 16/17, PTT 18, PD 19, SQ 32 (v1)
- * or 4 (v2), H/L 23 on v2, audio DAC 25 / ADC 34.
+ * or 4 (v2), H/L 23 active-low on v2, audio DAC 25 / ADC 34, and
+ * the 1.75 V ADC bias on GPIO26.
  *
  * Pin numbers for esp32dr are the ones confirmed in the target firmware's
  * boot log: PTT=32, SQL=33, RX_LED=2, TX_LED=4. The remaining pins are
@@ -30,8 +31,9 @@ static const osvx_board_t s_boards[] = {
         .i2s_mclk = NONE,
         .i2c_sda = 21, .i2c_scl = 22,
         .trx_tx = 17, .trx_rx = 16, .trx_hl = 5, .trx_pd = NONE,
+        .trx_hl_high_power_level = true,
         .boot = 0,
-        .dac_out = NONE, .adc_in = NONE,
+        .dac_out = NONE, .adc_in = NONE, .adc_bias_out = NONE, .adc_bias_mv = 0,
         .phys_ptt1 = NONE, .phys_ptt2 = NONE, .neopixel = NONE,
         .hw_ver0 = NONE, .hw_ver1 = NONE,
         .ptt_active_high = true,
@@ -49,8 +51,9 @@ static const osvx_board_t s_boards[] = {
         .i2s_mclk = NONE,
         .i2c_sda = NONE, .i2c_scl = NONE,
         .trx_tx = 17, .trx_rx = 16, .trx_hl = NONE, .trx_pd = 19,
+        .trx_hl_high_power_level = false,
         .boot = 0,
-        .dac_out = 25, .adc_in = 34,
+        .dac_out = 25, .adc_in = 34, .adc_bias_out = 26, .adc_bias_mv = 1750,
         .phys_ptt1 = 5, .phys_ptt2 = 33, .neopixel = 13,
         .hw_ver0 = 39, .hw_ver1 = 36,
         .ptt_active_high = false,
@@ -68,8 +71,9 @@ static const osvx_board_t s_boards[] = {
         .i2s_mclk = NONE,
         .i2c_sda = NONE, .i2c_scl = NONE,
         .trx_tx = 17, .trx_rx = 16, .trx_hl = 23, .trx_pd = 19,
+        .trx_hl_high_power_level = false,
         .boot = 0,
-        .dac_out = 25, .adc_in = 34,
+        .dac_out = 25, .adc_in = 34, .adc_bias_out = 26, .adc_bias_mv = 1750,
         .phys_ptt1 = 5, .phys_ptt2 = 33, .neopixel = 13,
         .hw_ver0 = 39, .hw_ver1 = 36,
         .ptt_active_high = false,
@@ -87,8 +91,9 @@ static const osvx_board_t s_boards[] = {
         .i2s_mclk = NONE,
         .i2c_sda = NONE, .i2c_scl = NONE,
         .trx_tx = 17, .trx_rx = 16, .trx_hl = 23, .trx_pd = 19,
+        .trx_hl_high_power_level = false,
         .boot = 0,
-        .dac_out = 25, .adc_in = 34,
+        .dac_out = 25, .adc_in = 34, .adc_bias_out = 26, .adc_bias_mv = 1750,
         .phys_ptt1 = 5, .phys_ptt2 = 33, .neopixel = 13,
         .hw_ver0 = 39, .hw_ver1 = 36,
         .ptt_active_high = false,
@@ -106,8 +111,9 @@ static const osvx_board_t s_boards[] = {
         .i2s_mclk = NONE,
         .i2c_sda = NONE, .i2c_scl = NONE,
         .trx_tx = NONE, .trx_rx = NONE, .trx_hl = NONE, .trx_pd = NONE,
+        .trx_hl_high_power_level = false,
         .boot = 0,
-        .dac_out = NONE, .adc_in = NONE,
+        .dac_out = NONE, .adc_in = NONE, .adc_bias_out = NONE, .adc_bias_mv = 0,
         .phys_ptt1 = NONE, .phys_ptt2 = NONE, .neopixel = NONE,
         .hw_ver0 = NONE, .hw_ver1 = NONE,
         .ptt_active_high = true,

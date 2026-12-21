@@ -67,6 +67,7 @@ static i2s_chan_handle_t s_i2s_rx;
 static adc_oneshot_unit_handle_t s_adc;
 static adc_channel_t s_adc_ch;
 static dac_oneshot_handle_t s_dac;
+static dac_oneshot_handle_t s_adc_bias_dac;
 static bool s_adc_ready;
 static bool s_dac_ready;
 
@@ -289,6 +290,8 @@ static void io_task(void *arg)
     (void)arg;
     static int16_t mic[NATIVE_FRAME];
     int mic_len = 0;
+    float mic_dc = 0.0f;
+    bool mic_dc_ready = false;
     bool adc_error = false;
     int64_t next_us = esp_timer_get_time();
     TickType_t last_wake = xTaskGetTickCount();
@@ -307,7 +310,16 @@ static void io_task(void *arg)
                         ESP_LOGI(TAG, "ADC sampling recovered");
                         adc_error = false;
                     }
-                    mic[mic_len++] = (int16_t)((raw - 2048) * 16);
+                    if (!mic_dc_ready) {
+                        mic_dc = (float)raw;
+                        mic_dc_ready = true;
+                    }
+                    int32_t centered = raw - (int32_t)mic_dc;
+                    int32_t scaled = centered * 16;
+                    if (scaled > INT16_MAX) scaled = INT16_MAX;
+                    if (scaled < INT16_MIN) scaled = INT16_MIN;
+                    mic_dc += ((float)raw - mic_dc) * (1.0f / 2048.0f);
+                    mic[mic_len++] = (int16_t)scaled;
                     if (mic_len == NATIVE_FRAME) {
                         mic_frame_t frame;
                         memcpy(frame.pcm, mic, sizeof(frame.pcm));
@@ -581,10 +593,47 @@ static esp_err_t init_dac(void)
         ESP_LOGE(TAG, "DAC init: %s", esp_err_to_name(err));
         return err;
     }
-    dac_oneshot_output_voltage(s_dac, 128);
+    err = dac_oneshot_output_voltage(s_dac, 128);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "DAC output init: %s", esp_err_to_name(err));
+        return err;
+    }
     s_dac_ready = true;
     ESP_LOGI(TAG, "DAC GPIO%d, direct 8-bit writes at %d Hz",
              s_board->dac_out, NATIVE_RATE);
+    return ESP_OK;
+}
+
+static esp_err_t init_adc_bias(void)
+{
+    if (s_board->adc_bias_out < 0) {
+        return ESP_OK;
+    }
+    if (s_board->adc_bias_out != 25 && s_board->adc_bias_out != 26) {
+        ESP_LOGE(TAG, "GPIO%d is not a DAC pin for ADC bias",
+                 s_board->adc_bias_out);
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    dac_oneshot_config_t cfg = {
+        .chan_id = (s_board->adc_bias_out == 26) ? DAC_CHAN_1 : DAC_CHAN_0,
+    };
+    esp_err_t err = dac_oneshot_new_channel(&cfg, &s_adc_bias_dac);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "ADC bias DAC init: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    int mv = s_board->adc_bias_mv;
+    if (mv > 3300) mv = 3300;
+    uint8_t level = (uint8_t)((mv * 255 + 1650) / 3300);
+    err = dac_oneshot_output_voltage(s_adc_bias_dac, level);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "ADC bias output failed: %s", esp_err_to_name(err));
+        return err;
+    }
+    ESP_LOGI(TAG, "ADC bias GPIO%d set to %d mV",
+             s_board->adc_bias_out, mv);
     return ESP_OK;
 }
 
@@ -616,6 +665,9 @@ esp_err_t audio_init(const osvx_board_t *board)
         err = init_i2s();
     } else if (s_backend == OSVX_AUDIO_DAC_ADC) {
         err = init_dac();
+        if (err == ESP_OK) {
+            err = init_adc_bias();
+        }
         if (err == ESP_OK) {
             err = init_adc();
         }

@@ -57,7 +57,8 @@ reference implementation.
 
 ## Hardware references
 
-* kv4p HT pinout — taken from the publicly available kv4p-ht firmware sources
-  (GPL-3.0). Only pin assignments (facts) were used.
+* kv4p HT GPIO, audio-bias, and SA818 startup behavior — verified against the
+  publicly available kv4p-ht firmware sources (GPL-3.0). OpenSVX implements
+  its own SvxReflector audio path and does not copy firmware source code.
 * SA818/SA868 AT command set — from the public module datasheet and the
   `sa818.py` utility.

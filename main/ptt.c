@@ -31,6 +31,8 @@ esp_err_t ptt_init(const osvx_board_t *board)
         (board->ptt >= 0 && !GPIO_IS_VALID_OUTPUT_GPIO(board->ptt)) ||
         (board->rx_led >= 0 && !GPIO_IS_VALID_OUTPUT_GPIO(board->rx_led)) ||
         (board->tx_led >= 0 && !GPIO_IS_VALID_OUTPUT_GPIO(board->tx_led)) ||
+        (board->adc_bias_out >= 0 &&
+         !GPIO_IS_VALID_OUTPUT_GPIO(board->adc_bias_out)) ||
         (board->sql >= 0 && !GPIO_IS_VALID_GPIO(board->sql)) ||
         (board->phys_ptt1 >= 0 && !GPIO_IS_VALID_GPIO(board->phys_ptt1)) ||
         (board->phys_ptt2 >= 0 && !GPIO_IS_VALID_GPIO(board->phys_ptt2))) {
@@ -52,10 +54,14 @@ esp_err_t ptt_init(const osvx_board_t *board)
         ESP_LOGE(TAG, "PTT GPIO cannot be shared with an LED");
         return ESP_ERR_INVALID_ARG;
     }
+    if (board->dac_out >= 0 && board->dac_out == board->adc_bias_out) {
+        ESP_LOGE(TAG, "DAC audio and ADC bias cannot share a GPIO");
+        return ESP_ERR_INVALID_ARG;
+    }
     int peripherals[] = {
         board->trx_tx, board->trx_rx, board->trx_hl, board->trx_pd,
         board->dac_out, board->adc_in, board->i2s_bck, board->i2s_ws,
-        board->i2s_dout, board->i2s_din, board->i2s_mclk,
+        board->i2s_dout, board->i2s_din, board->i2s_mclk, board->adc_bias_out,
         board->i2c_sda, board->i2c_scl
     };
     for (size_t i = 0; i < sizeof(peripherals) / sizeof(peripherals[0]); i++) {

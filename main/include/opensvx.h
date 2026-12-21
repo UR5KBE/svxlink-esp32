@@ -82,11 +82,14 @@ typedef struct {
     int trx_rx;
     int trx_hl;
     int trx_pd;
+    bool trx_hl_high_power_level;
 
     int boot;
 
     int dac_out;
     int adc_in;
+    int adc_bias_out;
+    uint16_t adc_bias_mv;
 
     int phys_ptt1;
     int phys_ptt2;
