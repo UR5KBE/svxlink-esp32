@@ -13,6 +13,7 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 
 #include "lwip/netdb.h"
@@ -103,6 +104,13 @@ static void              *s_rx_arg;
 
 static uint8_t s_rxbuf[TCP_RX_MAX];
 static size_t  s_rxlen;
+
+static bool is_local_talker(const char *callsign)
+{
+    const char *local_callsign = settings_get()->callsign;
+    return callsign != NULL && local_callsign[0] != '\0' &&
+           strcasecmp(callsign, local_callsign) == 0;
+}
 
 /* ------------------------------------------------------------------ */
 /* Small helpers                                                       */
@@ -525,8 +533,9 @@ static void handle_frame(uint16_t type, const uint8_t *body, size_t len)
         uint32_t tg = rd32(body);
         off = 4;
         read_str(body, len, &off, s_status.talker, sizeof(s_status.talker));
-        s_remote_tx = true;
-        s_status.remote_tx = true;
+        bool local_talker = is_local_talker(s_status.talker);
+        s_remote_tx = !local_talker;
+        s_status.remote_tx = !local_talker;
         ESP_LOGI(TAG, "talker start TG %u: %s", (unsigned)tg, s_status.talker);
         break;
     }

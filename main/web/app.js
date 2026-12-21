@@ -167,7 +167,7 @@ async function refreshStatus() {
       (reflectorStates[rf.state] || rf.state || "—"));
   $("st-tg").textContent = rf.tg || cfg.tg || "—";
   $("st-nodes").textContent = rf.nodes != null ? rf.nodes : "—";
-  $("st-talker").textContent = rf.remote_tx ? (rf.talker || "TX") : "—";
+  $("st-talker").textContent = rf.talker || "—";
 
   $("st-wifi").textContent = wifi.ap ? "точка доступу" :
     (wifi.connected ? "підключено" : "немає зв'язку");
