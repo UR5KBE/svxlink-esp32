@@ -44,7 +44,7 @@ jobs:
         if: github.ref == 'refs/heads/main'
         run: |
           mkdir -p github-pages/firmware
-          build_id="${GITHUB_SHA:0:12}"
+          build_id="$(printf '%.12s' "$GITHUB_SHA")"
           sed "s/__BUILD_ID__/$build_id/g" docs/index.html > github-pages/index.html
           cp build/bootloader/bootloader.bin github-pages/firmware/bootloader.bin
           cp build/partition_table/partition-table.bin github-pages/firmware/partition-table.bin
