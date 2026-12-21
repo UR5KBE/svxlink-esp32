@@ -5,8 +5,8 @@
  *   I2S      external codec at 48 kHz (esp32dr and similar boards)
  *   DAC/ADC  built-in 8-bit DAC + ADC (kv4p HT), sampled at 16 kHz
  *
- * Both backends exchange 20 ms Opus frames at 48 kHz. The KV4P path uses
- * IMA ADPCM frames at 16 kHz internally and resamples at the reflector edge.
+ * Both backends exchange 20 ms Opus frames at 16 kHz. The KV4P path uses
+ * IMA ADPCM frames at 16 kHz internally and keeps the reflector Opus at 16 kHz.
  */
 #include <math.h>
 #include <stdio.h>
@@ -37,8 +37,9 @@
 
 static const char *TAG = OSVX_TAG;
 
-#define OPUS_RATE       48000
-#define OPUS_FRAME      960
+#define OPUS_RATE       16000
+#define OPUS_FRAME      320
+#define I2S_RATE        48000
 #define NATIVE_RATE     16000
 #define NATIVE_FRAME    320
 #define RXQ_DEPTH       12
@@ -389,7 +390,8 @@ static void io_task(void *arg)
 static void tx_task(void *arg)
 {
     (void)arg;
-    static int16_t pcm48[OPUS_FRAME];
+    static int16_t pcm48[960];
+    static int16_t pcm16[OPUS_FRAME];
     static int16_t radio_pcm[NATIVE_FRAME];
     static int16_t dtmf_pcm[NATIVE_FRAME / 2];
     static int16_t decoded_adpcm[NATIVE_FRAME];
@@ -405,7 +407,7 @@ static void tx_task(void *arg)
         bool native_audio = false;
 
         if (s_backend == OSVX_AUDIO_I2S) {
-            int n = read_i2s(pcm48, OPUS_FRAME, 200);
+            int n = read_i2s(pcm48, 960, 200);
             if (n > 0) {
                 samples = n;
             }
@@ -448,9 +450,13 @@ static void tx_task(void *arg)
                 ESP_LOGE(TAG, "ADPCM encode/decode failed");
                 samples = 0;
             } else {
-                audio_upsample_16k_to_48k(decoded_adpcm, NATIVE_FRAME, pcm48);
+                memcpy(pcm16, decoded_adpcm, sizeof(pcm16));
                 samples = OPUS_FRAME;
             }
+        } else if (!native_audio && samples > 0) {
+            size_t pcm16_samples = audio_downsample_48k_to_16k(
+                pcm48, (size_t)samples, pcm16);
+            samples = (int)pcm16_samples;
         }
 
         bool phys = ptt_physical_pressed();
@@ -472,9 +478,9 @@ static void tx_task(void *arg)
         }
         int frame_samples = opus_codec_frame_samples();
         for (int i = samples; i < frame_samples; i++) {
-            pcm48[i] = 0;
+            pcm16[i] = 0;
         }
-        int enc = opus_codec_encode(pcm48, frame_samples, opus, sizeof(opus));
+        int enc = opus_codec_encode(pcm16, frame_samples, opus, sizeof(opus));
         if (enc > 0) {
             if (ptt_get() || reflector_remote_tx() || !reflector_ready()) {
                 atomic_store(&s_local_active, false);
@@ -513,7 +519,8 @@ static void tx_task(void *arg)
 static void rx_task(void *arg)
 {
     (void)arg;
-    static int16_t pcm48[OPUS_FRAME];
+    static int16_t pcm16[OPUS_FRAME];
+    static int16_t pcm48[960];
     rx_item_t item;
     static int16_t radio_pcm[NATIVE_FRAME];
     static int16_t decoded_adpcm[NATIVE_FRAME];
@@ -535,20 +542,19 @@ static void rx_task(void *arg)
             if (item.len == 0) {
                 flush_pending = true;
             } else {
-                int n = opus_codec_decode(item.data, item.len, pcm48, OPUS_FRAME);
+                int n = opus_codec_decode(item.data, item.len, pcm16, OPUS_FRAME);
                 if (n > 0 && s_running && reflector_ready()) {
                     atomic_fetch_add(&s_remote_frames_decoded, 1);
                     radio_gate_remote_audio(&gate, (uint64_t)(esp_timer_get_time() / 1000));
                     ptt_set(true);
-                    apply_gain(pcm48, n);
+                    apply_gain(pcm16, n);
                     if (s_backend == OSVX_AUDIO_I2S) {
-                        write_i2s(pcm48, n);
+                        audio_upsample_16k_to_48k(pcm16, (size_t)n, pcm48);
+                        write_i2s(pcm48, n * 3);
                     } else if (s_backend == OSVX_AUDIO_DAC_ADC) {
-                        size_t radio_samples = audio_downsample_48k_to_16k(
-                            pcm48, (size_t)n, radio_pcm);
-                        if (radio_samples == NATIVE_FRAME) {
+                        if (n == (int)NATIVE_FRAME) {
                             size_t encoded = adpcm_ima_encode(
-                                radio_pcm, radio_samples, adpcm, sizeof(adpcm));
+                                pcm16, (size_t)n, adpcm, sizeof(adpcm));
                             size_t decoded = encoded == sizeof(adpcm)
                                 ? adpcm_ima_decode(adpcm, encoded,
                                                    decoded_adpcm, NATIVE_FRAME)
@@ -603,7 +609,7 @@ static esp_err_t init_i2s(void)
     }
 
     i2s_std_config_t cfg = {
-        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(OPUS_RATE),
+        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(I2S_RATE),
         .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT,
                                                        I2S_SLOT_MODE_MONO),
         .gpio_cfg = {
