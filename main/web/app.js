@@ -20,6 +20,13 @@ const validGpioPins = [
   0, 1, 2, 3, 4, 5, 12, 13, 14, 15, 16, 17, 18, 19,
   21, 22, 23, 25, 26, 27, 32, 33, 34, 35, 36, 37, 38, 39,
 ];
+const ctcssTones = [
+  "67.0", "71.9", "74.4", "77.0", "79.7", "82.5", "85.4", "88.5",
+  "91.5", "94.8", "97.4", "100.0", "103.5", "107.2", "110.9", "114.8",
+  "118.8", "123.0", "127.3", "131.8", "136.5", "141.3", "146.2", "151.4",
+  "156.7", "162.2", "167.9", "173.8", "179.9", "186.2", "192.8", "203.5",
+  "210.7", "218.1", "225.7", "233.6", "241.8", "250.3",
+];
 
 /* ------------------------------------------------------------------ */
 /* HTTP helpers                                                        */
@@ -262,6 +269,16 @@ function fillBoards(boards, current) {
   }
 }
 
+function fillCtcssSelects() {
+  for (const id of ["cfg-ctcss-tx", "cfg-ctcss-rx"]) {
+    const select = $(id);
+    select.replaceChildren(new Option("Вимкнено", "0"));
+    ctcssTones.forEach((tone, index) => {
+      select.add(new Option(`${tone} Гц`, String(index + 1)));
+    });
+  }
+}
+
 async function loadConfig() {
   let data;
   try {
@@ -304,6 +321,7 @@ async function loadConfig() {
   $("cfg-dtmf").checked = !!cfg.dtmf_enable;
 
   const trx = cfg.trx || {};
+  fillCtcssSelects();
   num("cfg-rx", trx.rx_hz ? (trx.rx_hz / 1000000).toFixed(4) : "");
   num("cfg-tx", trx.tx_hz ? (trx.tx_hz / 1000000).toFixed(4) : "");
   $("cfg-bw").value = String(trx.bw || 0);
