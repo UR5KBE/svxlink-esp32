@@ -77,6 +77,16 @@ int main(void)
     audio_dsp_process_playback(&playback, muted, 320, 0);
     for (int i = 0; i < 320; i++) assert(muted[i] == 0);
 
+    playback.playback_hp_s1 = 100.0f;
+    playback.playback_hp_s2 = -100.0f;
+    playback.playback_lp_s1 = 100.0f;
+    playback.playback_lp_s2 = -100.0f;
+    audio_dsp_reset_playback(&playback);
+    assert(playback.playback_hp_s1 == 0.0f);
+    assert(playback.playback_hp_s2 == 0.0f);
+    assert(playback.playback_lp_s1 == 0.0f);
+    assert(playback.playback_lp_s2 == 0.0f);
+
     puts("audio DSP tests passed");
     return 0;
 }

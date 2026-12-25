@@ -35,7 +35,8 @@ bool reflector_ready(void);
 bool reflector_remote_tx(void);
 
 /* Received Opus packet (len == 0 means "flush audio"). */
-typedef void (*reflector_rx_cb_t)(const uint8_t *data, size_t len, void *arg);
+typedef void (*reflector_rx_cb_t)(const uint8_t *data, size_t len,
+                                  uint16_t sequence, void *arg);
 void reflector_set_rx_cb(reflector_rx_cb_t cb, void *arg);
 
 /* Returns bytes sent or negative errno. */

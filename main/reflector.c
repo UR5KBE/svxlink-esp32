@@ -677,12 +677,13 @@ static void handle_udp(const uint8_t *pkt, size_t len)
     case REFLECTOR_UDP_AUDIO:
         reflector_note_activity();
         if (s_rx_cb) {
-            s_rx_cb(message.payload, message.payload_len, s_rx_arg);
+            s_rx_cb(message.payload, message.payload_len,
+                    message.sequence, s_rx_arg);
         }
         break;
     case REFLECTOR_UDP_FLUSH:
         if (s_rx_cb) {
-            s_rx_cb(NULL, 0, s_rx_arg);
+            s_rx_cb(NULL, 0, 0, s_rx_arg);
         }
         break;
     case REFLECTOR_UDP_HEARTBEAT:

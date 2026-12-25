@@ -37,4 +37,5 @@ uint32_t  audio_remote_frames_decoded(void);
 uint32_t  audio_remote_decode_errors(void);
 
 /* Opus packet from the reflector (len == 0 -> flush). */
-void audio_play_opus(const uint8_t *data, size_t len, void *arg);
+void audio_play_opus(const uint8_t *data, size_t len,
+                     uint16_t sequence, void *arg);

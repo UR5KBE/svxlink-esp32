@@ -114,3 +114,14 @@ void audio_dsp_process_playback(audio_dsp_t *dsp, int16_t *pcm, int samples,
         pcm[i] = (int16_t)lroundf(sample);
     }
 }
+
+void audio_dsp_reset_playback(audio_dsp_t *dsp)
+{
+    if (dsp == NULL) {
+        return;
+    }
+    dsp->playback_hp_s1 = 0.0f;
+    dsp->playback_hp_s2 = 0.0f;
+    dsp->playback_lp_s1 = 0.0f;
+    dsp->playback_lp_s2 = 0.0f;
+}

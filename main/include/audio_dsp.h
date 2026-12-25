@@ -22,3 +22,4 @@ void audio_dsp_init(audio_dsp_t *dsp, uint32_t sample_rate);
 int16_t audio_dsp_process_adc(audio_dsp_t *dsp, int raw_sample);
 void audio_dsp_process_playback(audio_dsp_t *dsp, int16_t *pcm, int samples,
                                 int volume);
+void audio_dsp_reset_playback(audio_dsp_t *dsp);

@@ -41,17 +41,18 @@ static const char *TAG = OSVX_TAG;
 #define I2S_RATE        48000
 #define NATIVE_RATE     16000
 #define NATIVE_FRAME    320
-#define RXQ_DEPTH       12
+#define RXQ_DEPTH       32
 #define RXQ_MAX         512
 #define DTMF_COMMAND_TIMEOUT_US (5000000LL)
 #define DTMF_COMMAND_MAX_DIGITS 10
 
 /* DAC/ADC backend timing: 16 samples per 1 ms FreeRTOS tick. */
 #define IO_PER_TICK     (NATIVE_RATE / 1000)
-#define RX_RING         (NATIVE_FRAME * 8)
+#define RX_RING         (NATIVE_FRAME * 16)
 
 typedef struct {
     uint16_t len;
+    uint16_t sequence;
     uint8_t  data[RXQ_MAX];
 } rx_item_t;
 
@@ -277,7 +278,8 @@ static void rx_ring_clear(void)
     taskEXIT_CRITICAL(&s_ring_lock);
 }
 
-void audio_play_opus(const uint8_t *data, size_t len, void *arg)
+void audio_play_opus(const uint8_t *data, size_t len,
+                     uint16_t sequence, void *arg)
 {
     (void)arg;
     if (!s_running || s_rxq == NULL) {
@@ -291,6 +293,7 @@ void audio_play_opus(const uint8_t *data, size_t len, void *arg)
     }
     rx_item_t item = {0};
     item.len = (uint16_t)len;
+    item.sequence = sequence;
     if (len > 0) {
         memcpy(item.data, data, len);
     }
@@ -538,6 +541,8 @@ static void rx_task(void *arg)
     rx_item_t item;
     radio_gate_t gate = {0};
     bool flush_pending = false;
+    bool have_sequence = false;
+    uint16_t last_sequence = 0;
 
     ESP_LOGI(TAG, "audio RX task started");
     while (s_running) {
@@ -547,12 +552,46 @@ static void rx_task(void *arg)
             rx_ring_clear();
             xQueueReset(s_rxq);
             flush_pending = false;
+            have_sequence = false;
+            audio_dsp_reset_playback(&s_playback_dsp);
         }
         if (xQueueReceive(s_rxq, &item, pdMS_TO_TICKS(20)) == pdTRUE &&
             connected) {
             if (item.len == 0) {
                 flush_pending = true;
             } else {
+                if (have_sequence) {
+                    uint16_t delta = (uint16_t)(item.sequence - last_sequence);
+                    if (delta == 0) {
+                        continue;
+                    }
+                    if (delta >= 0x8000) {
+                        continue;
+                    }
+                    if (delta > 1 && delta < 8) {
+                        for (uint16_t i = 1; i < delta; i++) {
+                            int n = opus_codec_decode(NULL, 0, pcm16, OPUS_FRAME);
+                            if (n > 0) {
+                                ptt_set(true);
+                                radio_gate_remote_audio(
+                                    &gate, (uint64_t)(esp_timer_get_time() / 1000));
+                                audio_dsp_process_playback(
+                                    &s_playback_dsp, pcm16, n,
+                                    settings_get()->volume);
+                                if (s_backend == OSVX_AUDIO_DAC_ADC) {
+                                    rx_ring_push(pcm16, n);
+                                } else if (s_backend == OSVX_AUDIO_I2S) {
+                                    audio_upsample_16k_to_48k(
+                                        pcm16, (size_t)n, pcm48);
+                                    write_i2s(pcm48, n * 3);
+                                }
+                                atomic_fetch_add(&s_remote_frames_decoded, 1);
+                            }
+                        }
+                    }
+                }
+                have_sequence = true;
+                last_sequence = item.sequence;
                 int n = opus_codec_decode(item.data, item.len, pcm16, OPUS_FRAME);
                 if (n > 0 && s_running && reflector_ready()) {
                     atomic_fetch_add(&s_remote_frames_decoded, 1);
@@ -579,6 +618,7 @@ static void rx_task(void *arg)
                 ESP_LOGW(TAG, "audio flush acknowledgement failed: %d", rc);
             }
             flush_pending = false;
+            audio_dsp_reset_playback(&s_playback_dsp);
         }
         uint64_t now = (uint64_t)(esp_timer_get_time() / 1000);
         bool remote = radio_gate_remote_active(&gate, now, reflector_ready());
