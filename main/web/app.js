@@ -189,9 +189,18 @@ async function refreshStatus() {
     `GPIO${radio.ptt_gpio}: ${radio.ptt_active ? "активний" : "вимкнений"}` : "не задано";
   $("st-local-audio").textContent = radio.local_audio ? "відправляється" : "не відправляється";
   $("st-local-frames").textContent = radio.local_frames_sent ?? "—";
+  $("st-local-dropped").textContent = radio.local_frames_dropped ?? "—";
+  $("st-local-level").textContent =
+    radio.local_audio_peak != null && radio.local_audio_avg_abs != null ?
+      `${radio.local_audio_peak} / ${radio.local_audio_avg_abs}` : "—";
+  $("st-local-send-errors").textContent = radio.local_send_errors ?? "—";
+  $("st-local-encode-errors").textContent = radio.local_encode_errors ?? "—";
+  $("st-adc-errors").textContent = radio.adc_read_errors ?? "—";
   $("st-remote-packets").textContent = radio.remote_packets_received ?? "—";
+  $("st-remote-dropped").textContent = radio.remote_packets_dropped ?? "—";
   $("st-remote-frames").textContent = radio.remote_frames_decoded ?? "—";
   $("st-decode-errors").textContent = radio.remote_decode_errors ?? "—";
+  $("st-playback-dropped").textContent = radio.playback_samples_dropped ?? "—";
 
   $("st-uptime").textContent = fmtUptime(st.uptime);
   $("st-heap").textContent = fmtBytes(st.heap);

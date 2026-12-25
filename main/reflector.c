@@ -30,6 +30,7 @@
 
 #include "opensvx.h"
 #include "reflector.h"
+#include "reflector_wire.h"
 #include "settings.h"
 #include "talkgroup.h"
 
@@ -57,19 +58,10 @@ enum {
     MSG_TX_STATUS        = 113,
 };
 
-/* UDP message types */
-enum {
-    UDP_HEARTBEAT        = 1,
-    UDP_AUDIO            = 101,
-    UDP_FLUSH            = 102,
-    UDP_ALL_FLUSHED      = 103,
-};
-
 #define PROTO_MAJOR        2
 #define PROTO_MINOR        0
 
 #define TCP_RX_MAX         8192
-#define TCP_MSG_MAX        32768
 #define UDP_RX_MAX         2048
 #define UDP_TX_MAX         512
 #define CONNECT_TIMEOUT_S  6
@@ -83,29 +75,33 @@ typedef enum {
     ST_READY,
 } reflector_state_t;
 
-static volatile bool     s_enabled;
-static volatile reflector_state_t s_state;
+static atomic_bool s_enabled;
+static atomic_int s_state;
+static atomic_bool       s_disconnect_requested;
+static atomic_bool       s_restart_requested;
 static int               s_tcp_fd = -1;
-static int               s_udp_fd = -1;
+static atomic_int s_udp_fd = -1;
 static SemaphoreHandle_t s_io_lock;
 static SemaphoreHandle_t s_tg_lock;
 static TaskHandle_t      s_task;
 static struct sockaddr_in s_server;
-static bool              s_have_server;
-static uint16_t          s_client_id;
-static bool              s_have_client_id;
+static atomic_bool s_have_server;
+static atomic_uint s_client_id;
+static atomic_bool s_have_client_id;
 static uint16_t          s_udp_seq;
 static int               s_backoff_s = 2;
 static int64_t           s_last_hb_ms;
 static int64_t           s_connect_at_ms;
 static int               s_errno;
-static volatile bool     s_remote_tx;
+static atomic_bool s_remote_tx;
 static uint32_t          s_remote_tg;
 static talkgroup_t       s_tg;
 
 static reflector_status_t s_status;
+static portMUX_TYPE s_status_lock = portMUX_INITIALIZER_UNLOCKED;
 static reflector_rx_cb_t  s_rx_cb;
 static void              *s_rx_arg;
+static void disconnect_now(void);
 
 static uint8_t s_rxbuf[TCP_RX_MAX];
 static size_t  s_rxlen;
@@ -213,20 +209,13 @@ static int send_all(int fd, const uint8_t *data, size_t len)
 
 static int send_msg(uint16_t type, const uint8_t *body, size_t body_len)
 {
-    if (s_tcp_fd < 0) {
-        return -ENOTCONN;
-    }
-    if (body_len + 2 > TCP_MSG_MAX) {
-        return -EMSGSIZE;
-    }
-
-    static uint8_t frame[1024];
-    uint32_t payload = (uint32_t)(body_len + 2);
-    if (payload + 4 > sizeof(frame)) {
-        return -EMSGSIZE;
+    uint8_t frame[1024];
+    int frame_len = reflector_wire_encode_tcp(frame, sizeof(frame), type,
+                                              body, body_len);
+    if (frame_len < 0) {
+        return frame_len;
     }
 
-    int rc;
     if (xSemaphoreTake(s_io_lock, pdMS_TO_TICKS(1000)) != pdTRUE) {
         return -EBUSY;
     }
@@ -234,12 +223,7 @@ static int send_msg(uint16_t type, const uint8_t *body, size_t body_len)
         xSemaphoreGive(s_io_lock);
         return -ENOTCONN;
     }
-    wr32(frame, payload);
-    wr16(frame + 4, type);
-    if (body_len > 0) {
-        memcpy(frame + 6, body, body_len);
-    }
-    rc = send_all(s_tcp_fd, frame, payload + 4);
+    int rc = send_all(s_tcp_fd, frame, (size_t)frame_len);
     xSemaphoreGive(s_io_lock);
     return rc;
 }
@@ -256,6 +240,12 @@ static void send_auth_response(const uint8_t *challenge, size_t len)
 {
     const osvx_config_t *cfg = settings_get();
     const char *key = cfg->auth_key;
+    const char *cs = cfg->callsign;
+    size_t cs_len = strlen(cs);
+    if (len == 0 || len > UINT16_MAX || cs_len == 0 || cs_len > 31) {
+        ESP_LOGE(TAG, "invalid auth challenge or callsign length");
+        return;
+    }
 
     uint8_t digest[20];
     const mbedtls_md_info_t *md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA1);
@@ -266,8 +256,6 @@ static void send_auth_response(const uint8_t *challenge, size_t len)
         return;
     }
 
-    const char *cs = cfg->callsign;
-    size_t cs_len = strlen(cs);
     uint8_t body[64];
     size_t off = 0;
     wr16(body + off, (uint16_t)cs_len);
@@ -279,7 +267,11 @@ static void send_auth_response(const uint8_t *challenge, size_t len)
     memcpy(body + off, digest, sizeof(digest));
     off += sizeof(digest);
 
-    send_msg(MSG_AUTH_RESPONSE, body, off);
+    int rc = send_msg(MSG_AUTH_RESPONSE, body, off);
+    if (rc < 0) {
+        ESP_LOGE(TAG, "auth response failed: %d", rc);
+        return;
+    }
     ESP_LOGI(TAG, "auth response sent for %s", cs);
 }
 
@@ -326,16 +318,16 @@ static int send_tg_monitor(void)
 
 static int udp_send(const uint8_t *data, size_t len)
 {
-    if (s_udp_fd < 0 || !s_have_server) {
-        return -ENOTCONN;
-    }
-    int rc;
     if (xSemaphoreTake(s_io_lock, pdMS_TO_TICKS(100)) != pdTRUE) {
         return -EBUSY;
     }
-    if (s_udp_fd >= 0) {
+    int rc;
+    if (s_udp_fd >= 0 && s_have_server) {
         rc = sendto(s_udp_fd, data, len, 0,
                     (struct sockaddr *)&s_server, sizeof(s_server));
+        if (rc >= 0 && (size_t)rc != len) {
+            rc = -EIO;
+        }
     } else {
         rc = -ENOTCONN;
     }
@@ -345,16 +337,19 @@ static int udp_send(const uint8_t *data, size_t len)
 
 static void udp_send_heartbeat(void)
 {
-    uint8_t pkt[6];
-    wr16(pkt, UDP_HEARTBEAT);
-    wr16(pkt + 2, s_client_id);
-    wr16(pkt + 4, __atomic_fetch_add(&s_udp_seq, 1, __ATOMIC_RELAXED));
-    udp_send(pkt, sizeof(pkt));
+    uint8_t pkt[REFLECTOR_UDP_HEADER_SIZE];
+    int len = reflector_wire_encode_control(
+        pkt, sizeof(pkt), REFLECTOR_UDP_HEARTBEAT, s_client_id,
+        __atomic_fetch_add(&s_udp_seq, 1, __ATOMIC_RELAXED));
+    if (len > 0) {
+        udp_send(pkt, (size_t)len);
+    }
 }
 
 int reflector_send_audio(const uint8_t *opus, size_t len)
 {
-    if (opus == NULL || len == 0 || len + 8 > UDP_TX_MAX) {
+    if (opus == NULL || len == 0 ||
+        len + REFLECTOR_UDP_AUDIO_HEADER_SIZE > UDP_TX_MAX) {
         return -EINVAL;
     }
     if (!reflector_ready()) {
@@ -372,12 +367,13 @@ int reflector_send_audio(const uint8_t *opus, size_t len)
         }
     }
     uint8_t pkt[UDP_TX_MAX];
-    wr16(pkt, UDP_AUDIO);
-    wr16(pkt + 2, s_client_id);
-    wr16(pkt + 4, __atomic_fetch_add(&s_udp_seq, 1, __ATOMIC_RELAXED));
-    wr16(pkt + 6, (uint16_t)len);
-    memcpy(pkt + 8, opus, len);
-    int rc = udp_send(pkt, len + 8);
+    int packet_len = reflector_wire_encode_audio(
+        pkt, sizeof(pkt), s_client_id,
+        __atomic_fetch_add(&s_udp_seq, 1, __ATOMIC_RELAXED), opus, len);
+    if (packet_len < 0) {
+        return packet_len;
+    }
+    int rc = udp_send(pkt, (size_t)packet_len);
     if (rc >= 0) {
         reflector_note_activity();
     }
@@ -389,21 +385,21 @@ static int send_audio_control(uint16_t type)
     if (!reflector_ready()) {
         return -ENOTCONN;
     }
-    uint8_t pkt[6];
-    wr16(pkt, type);
-    wr16(pkt + 2, s_client_id);
-    wr16(pkt + 4, __atomic_fetch_add(&s_udp_seq, 1, __ATOMIC_RELAXED));
-    return udp_send(pkt, sizeof(pkt));
+    uint8_t pkt[REFLECTOR_UDP_HEADER_SIZE];
+    int len = reflector_wire_encode_control(
+        pkt, sizeof(pkt), type, s_client_id,
+        __atomic_fetch_add(&s_udp_seq, 1, __ATOMIC_RELAXED));
+    return len < 0 ? len : udp_send(pkt, (size_t)len);
 }
 
 int reflector_flush_audio(void)
 {
-    return send_audio_control(UDP_FLUSH);
+    return send_audio_control(REFLECTOR_UDP_FLUSH);
 }
 
 int reflector_audio_flushed(void)
 {
-    return send_audio_control(UDP_ALL_FLUSHED);
+    return send_audio_control(REFLECTOR_UDP_ALL_FLUSHED);
 }
 
 /* ------------------------------------------------------------------ */
@@ -465,7 +461,7 @@ static void handle_frame(uint16_t type, const uint8_t *body, size_t len)
         read_str(body, len, &off, msg, sizeof(msg));
         ESP_LOGE(TAG, "server error: %s", msg);
         s_errno = -EACCES;
-        reflector_disconnect();
+        disconnect_now();
         break;
     }
 
@@ -502,8 +498,10 @@ static void handle_frame(uint16_t type, const uint8_t *body, size_t len)
             ESP_LOGI(TAG, "codec: %s", codec);
         }
 
+        taskENTER_CRITICAL(&s_status_lock);
         s_status.nodes = n_nodes;
-        s_status.client_id = s_client_id;
+        s_status.client_id = (uint16_t)s_client_id;
+        taskEXIT_CRITICAL(&s_status_lock);
         ESP_LOGI(TAG, "server info: client_id=%u nodes=%u", s_client_id, n_nodes);
 
         /* The server enters the connected state right after sending
@@ -526,7 +524,9 @@ static void handle_frame(uint16_t type, const uint8_t *body, size_t len)
     case MSG_NODE_LIST: {
         off = 0;
         if (len >= 2) {
+            taskENTER_CRITICAL(&s_status_lock);
             s_status.nodes = rd16(body);
+            taskEXIT_CRITICAL(&s_status_lock);
         }
         break;
     }
@@ -534,7 +534,9 @@ static void handle_frame(uint16_t type, const uint8_t *body, size_t len)
     case MSG_NODE_JOINED: {
         char cs[24];
         if (read_str(body, len, &off, cs, sizeof(cs))) {
+            taskENTER_CRITICAL(&s_status_lock);
             s_status.nodes++;
+            taskEXIT_CRITICAL(&s_status_lock);
             ESP_LOGI(TAG, "node joined: %s", cs);
         }
         break;
@@ -543,9 +545,11 @@ static void handle_frame(uint16_t type, const uint8_t *body, size_t len)
     case MSG_NODE_LEFT: {
         char cs[24];
         if (read_str(body, len, &off, cs, sizeof(cs))) {
+            taskENTER_CRITICAL(&s_status_lock);
             if (s_status.nodes > 0) {
                 s_status.nodes--;
             }
+            taskEXIT_CRITICAL(&s_status_lock);
             ESP_LOGI(TAG, "node left: %s", cs);
         }
         break;
@@ -578,12 +582,16 @@ static void handle_frame(uint16_t type, const uint8_t *body, size_t len)
             }
             s_remote_tg = tg;
             s_remote_tx = true;
+            taskENTER_CRITICAL(&s_status_lock);
             s_status.remote_tx = true;
+            taskEXIT_CRITICAL(&s_status_lock);
         } else if (tg != atomic_load(&s_tg.selected)) {
             break;
         }
+        taskENTER_CRITICAL(&s_status_lock);
         snprintf(s_status.talker, sizeof(s_status.talker), "%s", callsign);
-        ESP_LOGI(TAG, "talker start TG %u: %s", (unsigned)tg, s_status.talker);
+        taskEXIT_CRITICAL(&s_status_lock);
+        ESP_LOGI(TAG, "talker start TG %u: %s", (unsigned)tg, callsign);
         break;
     }
 
@@ -600,13 +608,17 @@ static void handle_frame(uint16_t type, const uint8_t *body, size_t len)
         if (s_remote_tx && tg == s_remote_tg &&
             strcasecmp(callsign, s_status.talker) == 0) {
             s_remote_tx = false;
+            taskENTER_CRITICAL(&s_status_lock);
             s_status.remote_tx = false;
             s_remote_tg = 0;
             s_status.talker[0] = '\0';
+            taskEXIT_CRITICAL(&s_status_lock);
             reflector_note_activity();
         } else if (is_local_talker(callsign) &&
                    strcasecmp(callsign, s_status.talker) == 0) {
+            taskENTER_CRITICAL(&s_status_lock);
             s_status.talker[0] = '\0';
+            taskEXIT_CRITICAL(&s_status_lock);
             reflector_note_activity();
         }
         ESP_LOGI(TAG, "talker stop TG %u: %s", (unsigned)tg, callsign);
@@ -616,7 +628,7 @@ static void handle_frame(uint16_t type, const uint8_t *body, size_t len)
     case MSG_START_ENCRYPT:
         ESP_LOGE(TAG, "server requires TCP encryption (not supported yet)");
         s_errno = -EPROTONOSUPPORT;
-        reflector_disconnect();
+        disconnect_now();
         break;
 
     default:
@@ -628,59 +640,53 @@ static void handle_frame(uint16_t type, const uint8_t *body, size_t len)
 
 static bool process_rx(void)
 {
-    while (s_rxlen >= 4) {
-        uint32_t flen = rd32(s_rxbuf);
-        if (flen < 2 || flen > TCP_MSG_MAX) {
-            ESP_LOGE(TAG, "bad frame length %u", (unsigned)flen);
-            return false;
-        }
-        if (s_rxlen < flen + 4) {
+    for (;;) {
+        reflector_tcp_frame_t frame;
+        int rc = reflector_wire_peek_tcp(s_rxbuf, s_rxlen,
+                                         sizeof(s_rxbuf) - 4,
+                                         &frame);
+        if (rc == 0) {
             return true;
         }
-        uint16_t type = rd16(s_rxbuf + 4);
-        handle_frame(type, s_rxbuf + 6, flen - 2);
+        if (rc < 0) {
+            ESP_LOGE(TAG, "bad TCP frame: %d", rc);
+            return false;
+        }
+        handle_frame(frame.type, frame.body, frame.body_len);
         if (s_state == ST_IDLE) {
             return true;
         }
-        memmove(s_rxbuf, s_rxbuf + 4 + flen, s_rxlen - 4 - flen);
-        s_rxlen -= 4 + flen;
+
+        memmove(s_rxbuf, s_rxbuf + frame.frame_len,
+                s_rxlen - frame.frame_len);
+        s_rxlen -= frame.frame_len;
     }
-    return true;
 }
 
 static void handle_udp(const uint8_t *pkt, size_t len)
 {
-    if (len < 6) {
+    reflector_udp_packet_t message;
+    int rc = reflector_wire_decode_udp(pkt, len, s_client_id, &message);
+    if (rc < 0) {
+        if (rc != -ENOENT) {
+            ESP_LOGD(TAG, "discarding invalid UDP packet: %d", rc);
+        }
         return;
     }
-    uint16_t type = rd16(pkt);
-    uint16_t cid = rd16(pkt + 2);
-
-    if (cid != 0 && s_have_client_id && cid != s_client_id) {
-        return;
-    }
-
-    switch (type) {
-    case UDP_AUDIO: {
-        if (len < 8) {
-            break;
-        }
-        uint16_t n = rd16(pkt + 6);
-        if (8 + n > len) {
-            break;
-        }
+    switch (message.type) {
+    case REFLECTOR_UDP_AUDIO:
         reflector_note_activity();
         if (s_rx_cb) {
-            s_rx_cb(pkt + 8, n, s_rx_arg);
+            s_rx_cb(message.payload, message.payload_len, s_rx_arg);
         }
         break;
-    }
-    case UDP_FLUSH:
+    case REFLECTOR_UDP_FLUSH:
         if (s_rx_cb) {
             s_rx_cb(NULL, 0, s_rx_arg);
         }
         break;
-    case UDP_HEARTBEAT:
+    case REFLECTOR_UDP_HEARTBEAT:
+    case REFLECTOR_UDP_ALL_FLUSHED:
         break;
     default:
         break;
@@ -691,28 +697,32 @@ static void handle_udp(const uint8_t *pkt, size_t len)
 /* Connection lifecycle                                                */
 /* ------------------------------------------------------------------ */
 
-void reflector_disconnect(void)
+static void disconnect_now(void)
 {
-    if (xSemaphoreTake(s_io_lock, pdMS_TO_TICKS(200)) == pdTRUE) {
-        if (s_tcp_fd >= 0) {
-            close(s_tcp_fd);
-            s_tcp_fd = -1;
-        }
-        if (s_udp_fd >= 0) {
-            close(s_udp_fd);
-            s_udp_fd = -1;
-        }
-        xSemaphoreGive(s_io_lock);
+    if (xSemaphoreTake(s_io_lock, pdMS_TO_TICKS(6000)) != pdTRUE) {
+        ESP_LOGE(TAG, "could not lock sockets for disconnect");
+        return;
     }
+    if (s_tcp_fd >= 0) {
+        close(s_tcp_fd);
+        s_tcp_fd = -1;
+    }
+    if (s_udp_fd >= 0) {
+        close(s_udp_fd);
+        s_udp_fd = -1;
+    }
+    xSemaphoreGive(s_io_lock);
     s_state = ST_IDLE;
     s_rxlen = 0;
     s_have_client_id = false;
+    taskENTER_CRITICAL(&s_status_lock);
     s_status.connected = false;
     s_status.authenticated = false;
     s_status.remote_tx = false;
+    s_status.talker[0] = '\0';
+    taskEXIT_CRITICAL(&s_status_lock);
     s_remote_tx = false;
     s_remote_tg = 0;
-    s_status.talker[0] = '\0';
     s_connect_at_ms = now_ms() + (int64_t)s_backoff_s * 1000;
     if (s_backoff_s < 30) {
         s_backoff_s *= 2;
@@ -830,9 +840,11 @@ static bool open_tcp(void)
 
 static void start_connection(void)
 {
+    taskENTER_CRITICAL(&s_status_lock);
     s_status.connected = false;
     s_status.authenticated = false;
     s_status.last_error = 0;
+    taskEXIT_CRITICAL(&s_status_lock);
     s_rxlen = 0;
 
     if (!resolve_server()) {
@@ -854,7 +866,9 @@ static void start_connection(void)
     }
 
     s_state = ST_PROTO;
+    taskENTER_CRITICAL(&s_status_lock);
     s_status.connected = true;
+    taskEXIT_CRITICAL(&s_status_lock);
     s_last_hb_ms = now_ms();
     ESP_LOGI(TAG, "TCP connected, sending protocol version");
     send_proto_ver();
@@ -870,6 +884,15 @@ static void reflector_task(void *arg)
     uint8_t udp_buf[UDP_RX_MAX];
 
     for (;;) {
+        if (atomic_exchange(&s_restart_requested, false)) {
+            disconnect_now();
+            s_backoff_s = 2;
+            s_connect_at_ms = 0;
+            s_enabled = true;
+        } else if (atomic_exchange(&s_disconnect_requested, false)) {
+            disconnect_now();
+        }
+
         if (!s_enabled) {
             vTaskDelay(pdMS_TO_TICKS(500));
             continue;
@@ -925,14 +948,14 @@ static void reflector_task(void *arg)
                 s_rxlen += (size_t)n;
                 if (!process_rx()) {
                     s_errno = -EBADMSG;
-                    reflector_disconnect();
+                    disconnect_now();
                 }
             } else if (n == 0) {
                 ESP_LOGW(TAG, "server closed connection");
-                reflector_disconnect();
+                disconnect_now();
             } else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
                 ESP_LOGW(TAG, "recv error %d", errno);
-                reflector_disconnect();
+                disconnect_now();
             }
         }
 
@@ -949,23 +972,27 @@ static void reflector_task(void *arg)
             xSemaphoreGive(s_tg_lock);
             if (result > 0) {
                 s_remote_tx = false;
+                taskENTER_CRITICAL(&s_status_lock);
                 s_status.remote_tx = false;
                 s_remote_tg = 0;
                 s_status.talker[0] = '\0';
+                taskEXIT_CRITICAL(&s_status_lock);
                 ESP_LOGI(TAG, "idle for 60 seconds; switched to TG 0 monitoring");
             } else if (result < 0) {
                 ESP_LOGW(TAG, "failed to switch to TG 0; will retry");
             }
         }
 
+        taskENTER_CRITICAL(&s_status_lock);
         s_status.authenticated = (s_state == ST_READY);
-        s_status.client_id = s_client_id;
+        s_status.client_id = (uint16_t)s_client_id;
         s_status.last_error = s_errno;
         snprintf(s_status.state, sizeof(s_status.state), "%s",
                  s_state == ST_READY ? "ready" :
                  s_state == ST_AUTH ? "auth" :
                  s_state == ST_PROTO ? "proto" :
                  s_state == ST_CONNECTING ? "connecting" : "idle");
+        taskEXIT_CRITICAL(&s_status_lock);
     }
 }
 
@@ -994,25 +1021,25 @@ esp_err_t reflector_init(void)
             return ESP_ERR_NO_MEM;
         }
     }
-    s_status.state[0] = '\0';
     return ESP_OK;
 }
 
 esp_err_t reflector_connect(void)
 {
     s_enabled = true;
-    s_state = ST_IDLE;
-    s_connect_at_ms = 0;
-    s_backoff_s = 2;
+    atomic_store(&s_restart_requested, true);
     return ESP_OK;
+}
+
+void reflector_disconnect(void)
+{
+    atomic_store(&s_disconnect_requested, true);
 }
 
 esp_err_t reflector_restart(void)
 {
-    reflector_disconnect();
     s_enabled = true;
-    s_connect_at_ms = 0;
-    s_backoff_s = 2;
+    atomic_store(&s_restart_requested, true);
     return ESP_OK;
 }
 
@@ -1047,7 +1074,9 @@ void reflector_get_status(reflector_status_t *st)
     if (st == NULL) {
         return;
     }
+    taskENTER_CRITICAL(&s_status_lock);
     *st = s_status;
+    taskEXIT_CRITICAL(&s_status_lock);
     st->tg = atomic_load(&s_tg.selected);
 }
 

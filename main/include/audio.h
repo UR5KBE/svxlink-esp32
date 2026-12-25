@@ -11,9 +11,25 @@
 
 #include "opensvx.h"
 
+typedef struct {
+    uint32_t local_frames_sent;
+    uint32_t local_frames_dropped;
+    uint32_t local_send_errors;
+    uint32_t local_encode_errors;
+    uint32_t local_audio_peak;
+    uint32_t local_audio_avg_abs;
+    uint32_t adc_read_errors;
+    uint32_t remote_packets_received;
+    uint32_t remote_packets_dropped;
+    uint32_t remote_frames_decoded;
+    uint32_t remote_decode_errors;
+    uint32_t playback_samples_dropped;
+} audio_stats_t;
+
 esp_err_t audio_init(const osvx_board_t *board);
 esp_err_t audio_start(void);
 void      audio_stop(void);
+void      audio_get_stats(audio_stats_t *stats);
 bool      audio_local_sending(void);
 uint32_t  audio_local_frames_sent(void);
 uint32_t  audio_remote_packets_received(void);

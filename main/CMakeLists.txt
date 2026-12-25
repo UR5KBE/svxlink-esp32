@@ -7,6 +7,8 @@ idf_component_register(
         "ptt.c"
         "radio_gate.c"
         "talkgroup.c"
+        "reflector_wire.c"
+        "audio_dsp.c"
         "adpcm_ima.c"
         "audio_resample.c"
         "sa818.c"

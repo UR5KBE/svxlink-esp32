@@ -9,6 +9,18 @@ uses [Semantic Versioning](https://semver.org/).
 First functional bring-up release. Built and booted on an ESP32-D0WD-V3
 (4 MB flash) with the `kv4p_v1` profile.
 
+### Current test firmware: 0.2.0-test14
+
+* Split SvxReflector TCP/UDP framing into a standalone, host-tested module.
+* Serialize connection restarts through the reflector task and protect shared
+  status snapshots and connection state.
+* Split ADC input conditioning into a host-tested DSP module; initialize its
+  DC estimate from the first sample to avoid a startup transient.
+* Make audio worker shutdown/restart wait for all tasks and expose queue,
+  transport, ADC, and codec error counters in the status page.
+* Add a 220 Hz high-pass, 3.4 kHz low-pass, and soft limiter to reflector
+  playback to the radio; expose local transmit audio levels in status.
+
 ### Added
 
 * SvxReflector protocol v2 client over plain TCP/UDP:

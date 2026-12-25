@@ -8,7 +8,6 @@
  * Both backends exchange 20 ms Opus frames at 16 kHz. The KV4P ADC and DAC
  * paths use PCM directly.
  */
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdatomic.h>
@@ -25,6 +24,7 @@
 #include "freertos/task.h"
 
 #include "audio.h"
+#include "audio_dsp.h"
 #include "audio_resample.h"
 #include "dtmf.h"
 #include "opensvx.h"
@@ -79,6 +79,8 @@ static TaskHandle_t  s_tx_task;
 static TaskHandle_t  s_rx_task;
 static TaskHandle_t  s_io_task;
 static atomic_bool s_running;
+static atomic_uint s_workers_alive;
+static bool s_i2s_enabled;
 
 /* Decoded 16 kHz audio waiting for the DAC, written by the RX task and read by
  * the I/O task. Guarded by a spinlock because both run on different cores. */
@@ -89,9 +91,17 @@ static portMUX_TYPE s_ring_lock = portMUX_INITIALIZER_UNLOCKED;
 
 static atomic_bool s_local_active;
 static atomic_uint s_local_frames_sent;
+static atomic_uint s_local_frames_dropped;
+static atomic_uint s_local_send_errors;
+static atomic_uint s_local_encode_errors;
+static atomic_uint s_local_audio_peak;
+static atomic_uint s_local_audio_avg_abs;
+static atomic_uint s_adc_read_errors;
 static atomic_uint s_remote_packets_received;
+static atomic_uint s_remote_packets_dropped;
 static atomic_uint s_remote_frames_decoded;
 static atomic_uint s_remote_decode_errors;
+static atomic_uint s_playback_samples_dropped;
 
 /* DTMF command buffer */
 static char s_dtmf[12];
@@ -99,56 +109,8 @@ static int  s_dtmf_len;
 static bool s_dtmf_armed;
 static int64_t s_dtmf_last_us;
 
-/* KV4P voice conditioning at 16 kHz. */
-static float s_dc_alpha;
-static float s_dc_state;
-
-typedef struct {
-    float hp_s1, hp_s2, gain;
-} rx_voice_t;
-static rx_voice_t s_rx_voice;
-
-#define RX_HP_B0  0.95124542f
-#define RX_HP_B1 -1.90249084f
-#define RX_HP_B2  0.95124542f
-#define RX_HP_A1 -1.90011242f
-#define RX_HP_A2  0.90486927f
-#define RX_LIMIT 30000.0f
-#define RX_LIMIT_RELEASE 0.000780945f
-
-static void voice_filters_init(void)
-{
-    s_dc_alpha = 1.0f - expf(-1.0f /
-                 (16000.0f * (0.25f / logf(2.0f))));
-    s_dc_state = 0.0f;
-    memset(&s_rx_voice, 0, sizeof(s_rx_voice));
-    s_rx_voice.gain = 1.0f;
-}
-
-static int16_t dc_remove(int16_t input)
-{
-    s_dc_state = s_dc_alpha * (float)input +
-                 (1.0f - s_dc_alpha) * s_dc_state;
-    return (int16_t)((float)input - s_dc_state);
-}
-
-static int16_t rx_voice_process(int16_t input)
-{
-    float x = (float)input;
-    float hp = RX_HP_B0 * x + s_rx_voice.hp_s1;
-    s_rx_voice.hp_s1 = RX_HP_B1 * x - RX_HP_A1 * hp + s_rx_voice.hp_s2;
-    s_rx_voice.hp_s2 = RX_HP_B2 * x - RX_HP_A2 * hp;
-
-    float y = hp;
-    float magnitude = fabsf(y);
-    float target_gain = magnitude > RX_LIMIT ? RX_LIMIT / magnitude : 1.0f;
-    s_rx_voice.gain = fminf(target_gain, s_rx_voice.gain +
-                            RX_LIMIT_RELEASE * (1.0f - s_rx_voice.gain));
-    y *= s_rx_voice.gain;
-    if (y > INT16_MAX) y = INT16_MAX;
-    if (y < INT16_MIN) y = INT16_MIN;
-    return (int16_t)lroundf(y);
-}
+static audio_dsp_t s_capture_dsp;
+static audio_dsp_t s_playback_dsp;
 
 /* ------------------------------------------------------------------ */
 /* Resampling helpers                                                  */
@@ -266,20 +228,24 @@ static void dac_out_sample(int16_t sample)
     dac_oneshot_output_voltage(s_dac, (uint8_t)v);
 }
 
-/* Append PCM to the DAC ring, dropping the oldest samples when the consumer
- * falls behind (e.g. after a Wi-Fi burst). */
+/* Keep playback close to real time if the DAC consumer falls behind. */
 static void rx_ring_push(const int16_t *pcm, int n)
 {
+    uint32_t dropped = 0;
     taskENTER_CRITICAL(&s_ring_lock);
     for (int i = 0; i < n; i++) {
         int next = (s_rx_head + 1) % RX_RING;
         if (next == s_rx_tail) {
             s_rx_tail = (s_rx_tail + 1) % RX_RING;
+            dropped++;
         }
         s_rxring[s_rx_head] = pcm[i];
         s_rx_head = next;
     }
     taskEXIT_CRITICAL(&s_ring_lock);
+    if (dropped > 0) {
+        atomic_fetch_add(&s_playback_samples_dropped, dropped);
+    }
 }
 
 static bool rx_ring_pop(int16_t *sample)
@@ -311,20 +277,6 @@ static void rx_ring_clear(void)
     taskEXIT_CRITICAL(&s_ring_lock);
 }
 
-static void apply_gain(int16_t *pcm, int n)
-{
-    int vol = settings_get()->volume;
-    float gain = (float)vol / 70.0f;
-    if (gain > 1.8f) gain = 1.8f;
-    if (gain < 0.1f) gain = 0.1f;
-    for (int i = 0; i < n; i++) {
-        int32_t v = (int32_t)((float)pcm[i] * gain);
-        if (v > 32767) v = 32767;
-        if (v < -32768) v = -32768;
-        pcm[i] = (int16_t)v;
-    }
-}
-
 void audio_play_opus(const uint8_t *data, size_t len, void *arg)
 {
     (void)arg;
@@ -344,8 +296,12 @@ void audio_play_opus(const uint8_t *data, size_t len, void *arg)
     }
     if (xQueueSend(s_rxq, &item, 0) != pdTRUE) {
         rx_item_t drop;
-        xQueueReceive(s_rxq, &drop, 0);
-        xQueueSend(s_rxq, &item, 0);
+        if (xQueueReceive(s_rxq, &drop, 0) == pdTRUE) {
+            atomic_fetch_add(&s_remote_packets_dropped, 1);
+        }
+        if (xQueueSend(s_rxq, &item, 0) != pdTRUE) {
+            atomic_fetch_add(&s_remote_packets_dropped, 1);
+        }
     }
 }
 
@@ -399,17 +355,18 @@ static void io_task(void *arg)
                         adc_error = false;
                     }
                     mic_sql_open |= ptt_sql_open();
-                    int32_t scaled = (int32_t)dc_remove((int16_t)raw) * 16;
-                    if (scaled > RX_LIMIT) scaled = RX_LIMIT;
-                    if (scaled < -RX_LIMIT) scaled = -RX_LIMIT;
-                    mic[mic_len++] = rx_voice_process((int16_t)scaled);
+                    mic[mic_len++] = audio_dsp_process_adc(&s_capture_dsp, raw);
                     if (mic_len == NATIVE_FRAME) {
                         mic_frame_t frame = { .sql_open = mic_sql_open };
                         memcpy(frame.pcm, mic, sizeof(frame.pcm));
                         if (xQueueSend(s_micq, &frame, 0) != pdTRUE) {
                             mic_frame_t drop;
-                            xQueueReceive(s_micq, &drop, 0);
-                            xQueueSend(s_micq, &frame, 0);
+                            if (xQueueReceive(s_micq, &drop, 0) == pdTRUE) {
+                                atomic_fetch_add(&s_local_frames_dropped, 1);
+                            }
+                            if (xQueueSend(s_micq, &frame, 0) != pdTRUE) {
+                                atomic_fetch_add(&s_local_frames_dropped, 1);
+                            }
                         }
                         mic_len = 0;
                         mic_sql_open = false;
@@ -417,6 +374,7 @@ static void io_task(void *arg)
                 } else if (!adc_error) {
                     ESP_LOGE(TAG, "ADC sample failed");
                     adc_error = true;
+                    atomic_fetch_add(&s_adc_read_errors, 1);
                 }
             }
 
@@ -430,6 +388,7 @@ static void io_task(void *arg)
 
         xTaskDelayUntil(&last_wake, 1);
     }
+    atomic_fetch_sub(&s_workers_alive, 1);
     vTaskDelete(NULL);
 }
 
@@ -518,6 +477,20 @@ static void tx_task(void *arg)
         for (int i = samples; i < frame_samples; i++) {
             pcm16[i] = 0;
         }
+        uint32_t peak = 0;
+        uint64_t sum_abs = 0;
+        for (int i = 0; i < frame_samples; i++) {
+            int32_t sample = pcm16[i];
+            uint32_t magnitude = (uint32_t)(sample < 0 ? -sample : sample);
+            if (magnitude > peak) {
+                peak = magnitude;
+            }
+            sum_abs += magnitude;
+        }
+        atomic_store(&s_local_audio_peak, peak);
+        atomic_store(&s_local_audio_avg_abs,
+                     (uint32_t)((sum_abs + (uint32_t)frame_samples / 2) /
+                                (uint32_t)frame_samples));
         int enc = opus_codec_encode(pcm16, frame_samples, opus, sizeof(opus));
         if (enc > 0) {
             if (ptt_get() || reflector_remote_tx() || !reflector_ready()) {
@@ -532,6 +505,7 @@ static void tx_task(void *arg)
             int rc = reflector_send_audio(opus, (size_t)enc);
             if (rc < 0) {
                 ESP_LOGW(TAG, "audio send failed: %d", rc);
+                atomic_fetch_add(&s_local_send_errors, 1);
                 atomic_store(&s_local_active, false);
             } else {
                 sending = true;
@@ -540,6 +514,7 @@ static void tx_task(void *arg)
             }
         } else {
             ESP_LOGE(TAG, "Opus encode failed: %d", enc);
+            atomic_fetch_add(&s_local_encode_errors, 1);
             atomic_store(&s_local_active, false);
             vTaskDelay(pdMS_TO_TICKS(20));
         }
@@ -551,6 +526,7 @@ static void tx_task(void *arg)
         }
     }
     atomic_store(&s_local_active, false);
+    atomic_fetch_sub(&s_workers_alive, 1);
     vTaskDelete(NULL);
 }
 
@@ -582,7 +558,8 @@ static void rx_task(void *arg)
                     atomic_fetch_add(&s_remote_frames_decoded, 1);
                     radio_gate_remote_audio(&gate, (uint64_t)(esp_timer_get_time() / 1000));
                     ptt_set(true);
-                    apply_gain(pcm16, n);
+                    audio_dsp_process_playback(&s_playback_dsp, pcm16, n,
+                                               settings_get()->volume);
                     if (s_backend == OSVX_AUDIO_I2S) {
                         audio_upsample_16k_to_48k(pcm16, (size_t)n, pcm48);
                         write_i2s(pcm48, n * 3);
@@ -612,6 +589,7 @@ static void rx_task(void *arg)
     }
     ptt_set(false);
     ptt_leds(false, false);
+    atomic_fetch_sub(&s_workers_alive, 1);
     vTaskDelete(NULL);
 }
 
@@ -655,6 +633,7 @@ static esp_err_t init_i2s(void)
     }
     i2s_channel_enable(s_i2s_tx);
     i2s_channel_enable(s_i2s_rx);
+    s_i2s_enabled = true;
     ESP_LOGI(TAG, "I2S 48 kHz BCK=%d WS=%d DOUT=%d DIN=%d",
              s_board->i2s_bck, s_board->i2s_ws, s_board->i2s_dout,
              s_board->i2s_din);
@@ -761,8 +740,63 @@ static esp_err_t init_adc_bias(void)
 /* Public API                                                          */
 /* ------------------------------------------------------------------ */
 
+static BaseType_t create_audio_task(TaskFunction_t entry, const char *name,
+                                    uint32_t stack_size, UBaseType_t priority,
+                                    TaskHandle_t *task, BaseType_t core)
+{
+    atomic_fetch_add(&s_workers_alive, 1);
+    BaseType_t result = xTaskCreatePinnedToCore(entry, name, stack_size, NULL,
+                                                priority, task, core);
+    if (result != pdPASS) {
+        atomic_fetch_sub(&s_workers_alive, 1);
+    }
+    return result;
+}
+
+static void wait_for_audio_tasks(void)
+{
+    for (int i = 0; i < 200 && atomic_load(&s_workers_alive) != 0; i++) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+}
+
+static void suspend_i2s(void)
+{
+    if (!s_i2s_enabled) {
+        return;
+    }
+    if (s_i2s_tx != NULL) {
+        i2s_channel_disable(s_i2s_tx);
+    }
+    if (s_i2s_rx != NULL) {
+        i2s_channel_disable(s_i2s_rx);
+    }
+    s_i2s_enabled = false;
+}
+
+static esp_err_t resume_i2s(void)
+{
+    if (s_backend != OSVX_AUDIO_I2S || s_i2s_enabled) {
+        return ESP_OK;
+    }
+    esp_err_t err = i2s_channel_enable(s_i2s_tx);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = i2s_channel_enable(s_i2s_rx);
+    if (err != ESP_OK) {
+        i2s_channel_disable(s_i2s_tx);
+        return err;
+    }
+    s_i2s_enabled = true;
+    return ESP_OK;
+}
+
 esp_err_t audio_init(const osvx_board_t *board)
 {
+    if (board == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
     s_board = board;
     s_backend = board->audio;
 
@@ -774,7 +808,8 @@ esp_err_t audio_init(const osvx_board_t *board)
     }
 
     dtmf_init(on_dtmf, NULL);
-    voice_filters_init();
+    audio_dsp_init(&s_capture_dsp, NATIVE_RATE);
+    audio_dsp_init(&s_playback_dsp, NATIVE_RATE);
 
     esp_err_t err = opus_codec_init(OPUS_RATE);
     if (err != ESP_OK) {
@@ -804,56 +839,91 @@ esp_err_t audio_init(const osvx_board_t *board)
 
 esp_err_t audio_start(void)
 {
-    if (s_running) {
+    if (atomic_load(&s_running)) {
         return ESP_OK;
     }
-    s_running = true;
+    if (atomic_load(&s_workers_alive) != 0 || s_rxq == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_err_t err = resume_i2s();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "cannot resume I2S: %s", esp_err_to_name(err));
+        return err;
+    }
     if (s_micq == NULL) {
         s_micq = xQueueCreate(4, sizeof(mic_frame_t));
         if (s_micq == NULL) {
-            s_running = false;
             return ESP_ERR_NO_MEM;
         }
     }
+    xQueueReset(s_rxq);
+    xQueueReset(s_micq);
+    rx_ring_clear();
+    atomic_store(&s_running, true);
     /* The I/O task must own CPU1 so the network stack on CPU0 is never
      * delayed by the 16 kHz sample loop. */
     if (s_backend == OSVX_AUDIO_DAC_ADC) {
-        if (xTaskCreatePinnedToCore(io_task, "audio_io", 4096, NULL, 9,
-                                    &s_io_task, 1) != pdPASS) {
-            s_running = false;
-            return ESP_ERR_NO_MEM;
+        if (create_audio_task(io_task, "audio_io", 4096, 9,
+                              &s_io_task, 1) != pdPASS) {
+            goto task_creation_failed;
         }
     }
-    if (xTaskCreatePinnedToCore(tx_task, "audio_tx", 24576, NULL, 7,
-                                &s_tx_task, 0) != pdPASS) {
-        s_running = false;
-        return ESP_ERR_NO_MEM;
+    if (create_audio_task(tx_task, "audio_tx", 24576, 7,
+                          &s_tx_task, 0) != pdPASS) {
+        goto task_creation_failed;
     }
-    if (xTaskCreatePinnedToCore(rx_task, "audio_rx", 16384, NULL, 7,
-                                &s_rx_task, 0) != pdPASS) {
-        s_running = false;
-        return ESP_ERR_NO_MEM;
+    if (create_audio_task(rx_task, "audio_rx", 16384, 7,
+                          &s_rx_task, 0) != pdPASS) {
+        goto task_creation_failed;
     }
     return ESP_OK;
+
+task_creation_failed:
+    atomic_store(&s_running, false);
+    wait_for_audio_tasks();
+    if (atomic_load(&s_workers_alive) == 0) {
+        suspend_i2s();
+    } else {
+        ESP_LOGE(TAG, "audio worker did not stop after startup failure");
+    }
+    return ESP_ERR_NO_MEM;
 }
 
 void audio_stop(void)
 {
-    s_running = false;
+    atomic_store(&s_running, false);
     ptt_set(false);
-    vTaskDelay(pdMS_TO_TICKS(100));
-    if (s_i2s_tx) {
-        i2s_channel_disable(s_i2s_tx);
+    wait_for_audio_tasks();
+    if (atomic_load(&s_workers_alive) != 0) {
+        ESP_LOGE(TAG, "audio workers did not stop; leaving hardware enabled");
+        return;
     }
-    if (s_i2s_rx) {
-        i2s_channel_disable(s_i2s_rx);
-    }
-    s_adc_ready = false;
+    suspend_i2s();
 }
 
 bool audio_local_sending(void)
 {
     return atomic_load(&s_local_active);
+}
+
+void audio_get_stats(audio_stats_t *stats)
+{
+    if (stats == NULL) {
+        return;
+    }
+    stats->local_frames_sent = atomic_load(&s_local_frames_sent);
+    stats->local_frames_dropped = atomic_load(&s_local_frames_dropped);
+    stats->local_send_errors = atomic_load(&s_local_send_errors);
+    stats->local_encode_errors = atomic_load(&s_local_encode_errors);
+    stats->local_audio_peak = atomic_load(&s_local_audio_peak);
+    stats->local_audio_avg_abs = atomic_load(&s_local_audio_avg_abs);
+    stats->adc_read_errors = atomic_load(&s_adc_read_errors);
+    stats->remote_packets_received = atomic_load(&s_remote_packets_received);
+    stats->remote_packets_dropped = atomic_load(&s_remote_packets_dropped);
+    stats->remote_frames_decoded = atomic_load(&s_remote_frames_decoded);
+    stats->remote_decode_errors = atomic_load(&s_remote_decode_errors);
+    stats->playback_samples_dropped =
+        atomic_load(&s_playback_samples_dropped);
 }
 
 uint32_t audio_local_frames_sent(void)

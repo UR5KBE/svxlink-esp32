@@ -31,6 +31,13 @@ jobs:
           cc -std=c11 -Wall -Wextra -Werror -I main/include \
             tools/test_talkgroup.c main/talkgroup.c -o /tmp/test-talkgroup
           /tmp/test-talkgroup
+          cc -std=c11 -Wall -Wextra -Werror -I main/include \
+            tools/test_reflector_wire.c main/reflector_wire.c \
+            -o /tmp/test-reflector-wire
+          /tmp/test-reflector-wire
+          cc -std=c11 -Wall -Wextra -Werror -I main/include \
+            tools/test_audio_dsp.c main/audio_dsp.c -lm -o /tmp/test-audio-dsp
+          /tmp/test-audio-dsp
           cc -std=c11 -Wall -Wextra -Werror -I tools/test_stubs -I main/include \
             tools/test_ptt.c main/ptt.c main/board.c -o /tmp/test-ptt
           /tmp/test-ptt

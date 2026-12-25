@@ -328,13 +328,32 @@ static esp_err_t h_status(httpd_req_t *req)
     cJSON_AddBoolToObject(radio, "sql_open", ptt_sql_open());
     cJSON_AddBoolToObject(radio, "ptt_active", ptt_get());
     cJSON_AddBoolToObject(radio, "local_audio", audio_local_sending());
-    cJSON_AddNumberToObject(radio, "local_frames_sent", audio_local_frames_sent());
+    audio_stats_t audio_stats;
+    audio_get_stats(&audio_stats);
+    cJSON_AddNumberToObject(radio, "local_frames_sent",
+                            audio_stats.local_frames_sent);
+    cJSON_AddNumberToObject(radio, "local_frames_dropped",
+                            audio_stats.local_frames_dropped);
+    cJSON_AddNumberToObject(radio, "local_send_errors",
+                            audio_stats.local_send_errors);
+    cJSON_AddNumberToObject(radio, "local_encode_errors",
+                            audio_stats.local_encode_errors);
+    cJSON_AddNumberToObject(radio, "local_audio_peak",
+                            audio_stats.local_audio_peak);
+    cJSON_AddNumberToObject(radio, "local_audio_avg_abs",
+                            audio_stats.local_audio_avg_abs);
+    cJSON_AddNumberToObject(radio, "adc_read_errors",
+                            audio_stats.adc_read_errors);
     cJSON_AddNumberToObject(radio, "remote_packets_received",
-                            audio_remote_packets_received());
+                            audio_stats.remote_packets_received);
+    cJSON_AddNumberToObject(radio, "remote_packets_dropped",
+                            audio_stats.remote_packets_dropped);
     cJSON_AddNumberToObject(radio, "remote_frames_decoded",
-                            audio_remote_frames_decoded());
+                            audio_stats.remote_frames_decoded);
     cJSON_AddNumberToObject(radio, "remote_decode_errors",
-                            audio_remote_decode_errors());
+                            audio_stats.remote_decode_errors);
+    cJSON_AddNumberToObject(radio, "playback_samples_dropped",
+                            audio_stats.playback_samples_dropped);
 
     cJSON *wifi = cJSON_AddObjectToObject(r, "wifi");
     cJSON_AddBoolToObject(wifi, "connected", wifi_mgr_is_connected());

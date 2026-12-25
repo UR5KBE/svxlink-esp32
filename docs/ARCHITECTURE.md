@@ -17,6 +17,9 @@
         │               │
         ▼               ▼
    web_server ◄──────► reflector.c ◄──────► TCP/UDP (SvxReflector v2)
+                           │
+                           ▼
+                    reflector_wire.c
         │                 │
         │                 ▼
         │             opus_codec.c
@@ -27,6 +30,7 @@
         └─────────┬───────┘
                   ▼
                dtmf.c (Goertzel)
+       audio_dsp.c (ADC input conditioning)
 ```
 
 ## Потоки (FreeRTOS tasks)
@@ -70,7 +74,9 @@ SvxReflector ──UDP──► reflector_udp ──Opus 16 kHz──► opus_co
 ```
 
 On the DAC/ADC backend, decoded PCM is sent directly to the DAC ring buffer,
-without an additional lossy codec round trip.
+without an additional lossy codec round trip. Before playback, decoded PCM is
+conditioned with a 220 Hz high-pass, a 3.4 kHz low-pass, the configured volume,
+and a soft limiter to reduce rumble, out-of-band energy, and harsh clipping.
 The Opus encoder and decoder in this firmware use mono 16 kHz PCM
 (320 samples/20 ms). Opus packets can be decoded at a different supported
 sample rate.
@@ -98,5 +104,7 @@ sample rate.
 ## Розширення
 
 - Новий кодек: `opus_codec.c` (інтерфейс `opus_codec_*`).
+- UDP wire format SvxReflector: `reflector_wire.c` (host unit tests).
+- ADC and radio-playback conditioning: `audio_dsp.c` (standalone host tests).
 - Нова плата: додати `board_profile_t` у `board.c`.
 - Новий протокол: реалізувати `reflector_transport_t` (v3/TLS).

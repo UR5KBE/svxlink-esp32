@@ -1,0 +1,24 @@
+/*
+ * OpenSVX - radio input conditioning
+ */
+#pragma once
+
+#include <stdint.h>
+
+typedef struct {
+    float dc_alpha;
+    float dc_state;
+    float hp_s1;
+    float hp_s2;
+    float limiter_gain;
+    float playback_hp_s1;
+    float playback_hp_s2;
+    float playback_lp_s1;
+    float playback_lp_s2;
+    int initialized;
+} audio_dsp_t;
+
+void audio_dsp_init(audio_dsp_t *dsp, uint32_t sample_rate);
+int16_t audio_dsp_process_adc(audio_dsp_t *dsp, int raw_sample);
+void audio_dsp_process_playback(audio_dsp_t *dsp, int16_t *pcm, int samples,
+                                int volume);
