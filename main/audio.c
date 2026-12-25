@@ -104,7 +104,7 @@ static float s_dc_alpha;
 static float s_dc_state;
 
 typedef struct {
-    float hp_s1, hp_s2, x1, y1, gain;
+    float hp_s1, hp_s2, gain;
 } rx_voice_t;
 static rx_voice_t s_rx_voice;
 
@@ -113,9 +113,6 @@ static rx_voice_t s_rx_voice;
 #define RX_HP_B2  0.95124542f
 #define RX_HP_A1 -1.90011242f
 #define RX_HP_A2  0.90486927f
-#define RX_DE_B0  0.55857897f
-#define RX_DE_B1 -0.19756946f
-#define RX_DE_POLE 0.95000000f
 #define RX_LIMIT 30000.0f
 #define RX_LIMIT_RELEASE 0.000780945f
 
@@ -142,11 +139,7 @@ static int16_t rx_voice_process(int16_t input)
     s_rx_voice.hp_s1 = RX_HP_B1 * x - RX_HP_A1 * hp + s_rx_voice.hp_s2;
     s_rx_voice.hp_s2 = RX_HP_B2 * x - RX_HP_A2 * hp;
 
-    float y = RX_DE_B0 * hp + RX_DE_B1 * s_rx_voice.x1 +
-              RX_DE_POLE * s_rx_voice.y1;
-    s_rx_voice.x1 = hp;
-    s_rx_voice.y1 = y;
-
+    float y = hp;
     float magnitude = fabsf(y);
     float target_gain = magnitude > RX_LIMIT ? RX_LIMIT / magnitude : 1.0f;
     s_rx_voice.gain = fminf(target_gain, s_rx_voice.gain +

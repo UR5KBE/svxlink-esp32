@@ -37,9 +37,8 @@ esp_err_t opus_codec_init(uint32_t sample_rate)
         ESP_LOGE(TAG, "encoder create failed: %d", err);
         return ESP_FAIL;
     }
-    opus_encoder_ctl(s_enc, OPUS_SET_BITRATE(sample_rate == 16000 ? 20000
-                                                                  : 24000));
-    opus_encoder_ctl(s_enc, OPUS_SET_COMPLEXITY(1));
+    opus_encoder_ctl(s_enc, OPUS_SET_BITRATE(24000));
+    opus_encoder_ctl(s_enc, OPUS_SET_COMPLEXITY(5));
     opus_encoder_ctl(s_enc, OPUS_SET_SIGNAL(OPUS_SIGNAL_VOICE));
     opus_encoder_ctl(s_enc, OPUS_SET_VBR(1));
     opus_encoder_ctl(s_enc, OPUS_SET_DTX(0));

@@ -14,7 +14,7 @@
 
 #include "esp_err.h"
 
-#define OSVX_VERSION       "0.2.0-test11"
+#define OSVX_VERSION       "0.2.0-test12"
 #define OSVX_PROJECT_NAME  "opensvx"
 #define OSVX_TAG           "osvx"
 
