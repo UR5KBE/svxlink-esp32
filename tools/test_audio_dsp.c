@@ -57,7 +57,7 @@ int main(void)
     assert(voice_rms > 7000 && voice_rms < 10000);
 
     audio_dsp_init(&playback, 16000);
-    assert(sine_rms(&playback, 100) < voice_rms * 0.4);
+    assert(sine_rms(&playback, 100) < voice_rms * 0.6);
     audio_dsp_init(&playback, 16000);
     assert(sine_rms(&playback, 6000) < voice_rms * 0.4);
 

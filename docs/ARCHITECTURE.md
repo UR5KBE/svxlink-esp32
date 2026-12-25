@@ -75,8 +75,10 @@ SvxReflector ──UDP──► reflector_udp ──Opus 16 kHz──► opus_co
 
 On the DAC/ADC backend, decoded PCM is sent directly to the DAC ring buffer,
 without an additional lossy codec round trip. Before playback, decoded PCM is
-conditioned with a 220 Hz high-pass, a 3.4 kHz low-pass, the configured volume,
+conditioned with a 120 Hz high-pass, a 3.8 kHz low-pass, the configured volume,
 and a soft limiter to reduce rumble, out-of-band energy, and harsh clipping.
+8-bit DAC playback additionally uses low-level dithering to reduce quantization
+distortion.
 The Opus encoder and decoder in this firmware use mono 16 kHz PCM
 (320 samples/20 ms). Opus packets can be decoded at a different supported
 sample rate.

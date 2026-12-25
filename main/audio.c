@@ -224,6 +224,15 @@ static void dac_out_sample(int16_t sample)
         return;
     }
     int v = (sample >> 8) + 128;
+    /* TPDF dither between 8-bit DAC codes avoids periodic quantization
+     * distortion on low-level voice and keeps the output natural. */
+    static uint32_t dither_seed = 0x92d68ca2;
+    dither_seed = dither_seed * 1664525u + 1013904223u;
+    uint32_t r1 = dither_seed;
+    dither_seed = dither_seed * 1664525u + 1013904223u;
+    uint32_t r2 = dither_seed;
+    int dither = (int)((r1 & 1u) - (r2 & 1u));
+    v += dither;
     if (v < 0) v = 0;
     if (v > 255) v = 255;
     dac_oneshot_output_voltage(s_dac, (uint8_t)v);
