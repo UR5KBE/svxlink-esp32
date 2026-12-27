@@ -88,7 +88,6 @@ static bool s_i2s_enabled;
 static int16_t s_rxring[RX_RING];
 static volatile int s_rx_head;
 static volatile int s_rx_tail;
-static int16_t s_rx_last_sample;
 static portMUX_TYPE s_ring_lock = portMUX_INITIALIZER_UNLOCKED;
 
 static atomic_bool s_local_active;
@@ -266,14 +265,8 @@ static bool rx_ring_pop(int16_t *sample)
     taskENTER_CRITICAL(&s_ring_lock);
     if (s_rx_tail != s_rx_head) {
         *sample = s_rxring[s_rx_tail];
-        s_rx_last_sample = *sample;
         s_rx_tail = (s_rx_tail + 1) % RX_RING;
         ok = true;
-    } else {
-        /* Keep the last waveform level for a short, quiet decay instead of
-         * replacing a UDP gap with an abrupt DC jump or a hard zero clip. */
-        s_rx_last_sample = (int16_t)((int32_t)s_rx_last_sample * 15 / 16);
-        *sample = s_rx_last_sample;
     }
     taskEXIT_CRITICAL(&s_ring_lock);
     return ok;
@@ -291,7 +284,6 @@ static void rx_ring_clear(void)
 {
     taskENTER_CRITICAL(&s_ring_lock);
     s_rx_tail = s_rx_head;
-    s_rx_last_sample = 0;
     taskEXIT_CRITICAL(&s_ring_lock);
 }
 
