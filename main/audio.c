@@ -13,7 +13,6 @@
 #include <stdatomic.h>
 #include <string.h>
 
-#include "driver/dac_continuous.h"
 #include "driver/dac_oneshot.h"
 #include "driver/i2s_std.h"
 #include "esp_rom_sys.h"
@@ -70,23 +69,22 @@ static i2s_chan_handle_t s_i2s_rx;
 
 static adc_oneshot_unit_handle_t s_adc;
 static adc_channel_t s_adc_ch;
-static dac_continuous_handle_t s_dac;
+static dac_oneshot_handle_t s_dac;
 static dac_oneshot_handle_t s_adc_bias_dac;
 static bool s_adc_ready;
-static bool s_dac_enabled;
+static bool s_dac_ready;
 
 static QueueHandle_t s_rxq;
 static QueueHandle_t s_micq;
 static TaskHandle_t  s_tx_task;
 static TaskHandle_t  s_rx_task;
 static TaskHandle_t  s_io_task;
-static TaskHandle_t  s_dac_task;
 static atomic_bool s_running;
 static atomic_uint s_workers_alive;
 static bool s_i2s_enabled;
 
 /* Decoded 16 kHz audio waiting for the DAC, written by the RX task and read by
- * the DAC task. Guarded by a spinlock because both run on different cores. */
+ * the I/O task. Guarded by a spinlock because both run on different cores. */
 static int16_t s_rxring[RX_RING];
 static volatile int s_rx_head;
 static volatile int s_rx_tail;
@@ -220,8 +218,11 @@ static void write_i2s(const int16_t *pcm, int n)
                       pdMS_TO_TICKS(100));
 }
 
-static uint8_t dac_encode_sample(int16_t sample)
+static void dac_out_sample(int16_t sample)
 {
+    if (!s_dac_ready) {
+        return;
+    }
     int v = (sample >> 8) + 128;
     /* TPDF dither between 8-bit DAC codes avoids periodic quantization
      * distortion on low-level voice and keeps the output natural. */
@@ -230,11 +231,11 @@ static uint8_t dac_encode_sample(int16_t sample)
     uint32_t r1 = dither_seed;
     dither_seed = dither_seed * 1664525u + 1013904223u;
     uint32_t r2 = dither_seed;
-    int dither = (int)(r1 & 1u) - (int)(r2 & 1u);
+    int dither = (int)((r1 & 1u) - (r2 & 1u));
     v += dither;
     if (v < 0) v = 0;
     if (v > 255) v = 255;
-    return (uint8_t)v;
+    dac_oneshot_output_voltage(s_dac, (uint8_t)v);
 }
 
 /* Keep playback close to real time if the DAC consumer falls behind. */
@@ -339,8 +340,8 @@ static int read_i2s(int16_t *pcm, int samples, int timeout_ms)
 /* Tasks                                                               */
 /* ------------------------------------------------------------------ */
 
-/* Capture the radio input at 16 kHz. DAC playback is clocked independently by
- * the continuous-mode DMA engine. */
+/* Keep ADC and DAC sampling aligned at 16 kHz, spacing each tick's samples
+ * evenly to leave CPU time for GPIO interrupts and the idle task. */
 static void io_task(void *arg)
 {
     (void)arg;
@@ -354,6 +355,10 @@ static void io_task(void *arg)
     while (s_running) {
         int64_t tick_start_us = esp_timer_get_time();
         for (int i = 0; i < IO_PER_TICK; i++) {
+            int16_t sample = 0;
+            rx_ring_pop(&sample);
+            dac_out_sample(sample);
+
             if (s_adc_ready) {
                 int raw = 0;
                 if (adc_oneshot_read(s_adc, s_adc_ch, &raw) == ESP_OK) {
@@ -394,31 +399,6 @@ static void io_task(void *arg)
         }
 
         xTaskDelayUntil(&last_wake, 1);
-    }
-    atomic_fetch_sub(&s_workers_alive, 1);
-    vTaskDelete(NULL);
-}
-
-static void dac_task(void *arg)
-{
-    (void)arg;
-    uint8_t samples[160];
-    ESP_LOGI(TAG, "DAC DMA playback task started (%d Hz)", NATIVE_RATE);
-    while (s_running) {
-        for (size_t i = 0; i < sizeof(samples); i++) {
-            int16_t pcm = 0;
-            rx_ring_pop(&pcm);
-            samples[i] = dac_encode_sample(pcm);
-        }
-        size_t written = 0;
-        esp_err_t err = dac_continuous_write(s_dac, samples, sizeof(samples),
-                                             &written, 100);
-        if (err != ESP_OK) {
-            ESP_LOGW(TAG, "DAC DMA write failed: %s", esp_err_to_name(err));
-        } else if (written != sizeof(samples)) {
-            ESP_LOGW(TAG, "DAC DMA short write: %u/%u",
-                     (unsigned)written, (unsigned)sizeof(samples));
-        }
     }
     atomic_fetch_sub(&s_workers_alive, 1);
     vTaskDelete(NULL);
@@ -751,22 +731,23 @@ static esp_err_t init_dac(void)
         return ESP_ERR_INVALID_ARG;
     }
 
-    dac_continuous_config_t cfg = {
-        .chan_mask = (s_board->dac_out == 26)
-                         ? DAC_CHANNEL_MASK_CH1 : DAC_CHANNEL_MASK_CH0,
-        .desc_num = 4,
-        .buf_size = 320,
-        .freq_hz = NATIVE_RATE,
-        .offset = 0,
-        .clk_src = DAC_DIGI_CLK_SRC_APLL,
-        .chan_mode = DAC_CHANNEL_MODE_SIMUL,
+    /* DAC continuous mode shares I2S0 with ADC continuous on ESP32, so use
+     * the simple 8-bit DAC register interface instead. */
+    dac_oneshot_config_t dc = {
+        .chan_id = (s_board->dac_out == 26) ? DAC_CHAN_1 : DAC_CHAN_0,
     };
-    esp_err_t err = dac_continuous_new_channels(&cfg, &s_dac);
+    esp_err_t err = dac_oneshot_new_channel(&dc, &s_dac);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "DAC init: %s", esp_err_to_name(err));
         return err;
     }
-    ESP_LOGI(TAG, "DAC GPIO%d, continuous DMA at %d Hz",
+    err = dac_oneshot_output_voltage(s_dac, 128);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "DAC output init: %s", esp_err_to_name(err));
+        return err;
+    }
+    s_dac_ready = true;
+    ESP_LOGI(TAG, "DAC GPIO%d, direct 8-bit writes at %d Hz",
              s_board->dac_out, NATIVE_RATE);
     return ESP_OK;
 }
@@ -840,19 +821,6 @@ static void suspend_i2s(void)
         i2s_channel_disable(s_i2s_rx);
     }
     s_i2s_enabled = false;
-}
-
-static void suspend_dac(void)
-{
-    if (!s_dac_enabled) {
-        return;
-    }
-    esp_err_t err = dac_continuous_disable(s_dac);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "cannot disable DAC DMA: %s", esp_err_to_name(err));
-        return;
-    }
-    s_dac_enabled = false;
 }
 
 static esp_err_t resume_i2s(void)
@@ -940,24 +908,12 @@ esp_err_t audio_start(void)
     xQueueReset(s_rxq);
     xQueueReset(s_micq);
     rx_ring_clear();
-    if (s_backend == OSVX_AUDIO_DAC_ADC) {
-        err = dac_continuous_enable(s_dac);
-        if (err != ESP_OK) {
-            ESP_LOGE(TAG, "cannot enable DAC DMA: %s", esp_err_to_name(err));
-            return err;
-        }
-        s_dac_enabled = true;
-    }
     atomic_store(&s_running, true);
     /* The I/O task must own CPU1 so the network stack on CPU0 is never
      * delayed by the 16 kHz sample loop. */
     if (s_backend == OSVX_AUDIO_DAC_ADC) {
         if (create_audio_task(io_task, "audio_io", 4096, 9,
                               &s_io_task, 1) != pdPASS) {
-            goto task_creation_failed;
-        }
-        if (create_audio_task(dac_task, "audio_dac", 4096, 8,
-                              &s_dac_task, 1) != pdPASS) {
             goto task_creation_failed;
         }
     }
@@ -976,7 +932,6 @@ task_creation_failed:
     wait_for_audio_tasks();
     if (atomic_load(&s_workers_alive) == 0) {
         suspend_i2s();
-        suspend_dac();
     } else {
         ESP_LOGE(TAG, "audio worker did not stop after startup failure");
     }
@@ -993,7 +948,6 @@ void audio_stop(void)
         return;
     }
     suspend_i2s();
-    suspend_dac();
 }
 
 bool audio_local_sending(void)
