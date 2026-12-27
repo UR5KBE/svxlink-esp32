@@ -84,12 +84,13 @@ The Opus encoder and decoder in this firmware use mono 16 kHz PCM
 sample rate.
 
 The KV4P radio-input path applies DC removal, a 300 Hz-class high-pass,
-a 3.4 kHz low-pass, signal limiting, and frame-level noise gating. Low-energy
-frames are suppressed before Opus encoding instead of being transmitted as
-continuous radio noise.
+a 3.4 kHz low-pass, signal limiting, and frame-level noise gating. Low-energy frames are smoothly attenuated before Opus encoding instead of
+being transmitted as continuous radio noise; the gate opens quickly and
+releases gradually to preserve quiet syllables.
 
-Decoded reflector frames use the same low-energy frame gate before PTT and DAC
-output, preventing quiet/noise-only packets from reaching the radio.
+Decoded reflector frames use the same smoothed low-energy gate before PTT and
+DAC output, preventing noise-only packets from reaching the radio without
+abruptly cutting off quiet speech.
 
 Якщо надходить аудіо від іншого вузла, локальний TX блокується
 (напівдуплекс), поки не прийде `MsgTalkerStop` + flush.

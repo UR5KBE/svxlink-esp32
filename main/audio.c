@@ -509,7 +509,7 @@ static void tx_task(void *arg)
         atomic_store(&s_local_audio_avg_abs,
                      (uint32_t)((sum_abs + (uint32_t)frame_samples / 2) /
                                 (uint32_t)frame_samples));
-        if (!audio_dsp_gate_capture(pcm16, frame_samples)) {
+        if (!audio_dsp_gate_capture(&s_capture_dsp, pcm16, frame_samples)) {
             atomic_store(&s_local_active, false);
             atomic_store(&s_local_audio_peak, 0);
             atomic_store(&s_local_audio_avg_abs, 0);
@@ -622,7 +622,7 @@ static void rx_task(void *arg)
                 last_sequence = item.sequence;
                 int n = opus_codec_decode(item.data, item.len, pcm16, OPUS_FRAME);
                 if (n > 0 && s_running && reflector_ready()) {
-                    if (!audio_dsp_gate_capture(pcm16, n)) {
+                    if (!audio_dsp_gate_playback(&s_playback_dsp, pcm16, n)) {
                         continue;
                     }
                     atomic_fetch_add(&s_remote_frames_decoded, 1);

@@ -34,8 +34,10 @@
 #define CAPTURE_LP_B2 0.22711796f
 #define CAPTURE_LP_A1 -0.27666461f
 #define CAPTURE_LP_A2 0.18513647f
-#define CAPTURE_GATE_LOW 180.0f
-#define CAPTURE_GATE_HIGH 500.0f
+#define GATE_LOW 100.0f
+#define GATE_HIGH 500.0f
+#define GATE_ATTACK 0.75f
+#define GATE_RELEASE 0.16f
 
 static float biquad(float input, float b0, float b1, float b2,
                     float a1, float a2, float *s1, float *s2)
@@ -134,6 +136,7 @@ void audio_dsp_reset_playback(audio_dsp_t *dsp)
     dsp->playback_hp_s2 = 0.0f;
     dsp->playback_lp_s1 = 0.0f;
     dsp->playback_lp_s2 = 0.0f;
+    dsp->playback_gate_gain = 0.0f;
 }
 
 void audio_dsp_reset_capture(audio_dsp_t *dsp)
@@ -148,11 +151,12 @@ void audio_dsp_reset_capture(audio_dsp_t *dsp)
     dsp->capture_lp_s1 = 0.0f;
     dsp->capture_lp_s2 = 0.0f;
     dsp->limiter_gain = 1.0f;
+    dsp->capture_gate_gain = 0.0f;
 }
 
-bool audio_dsp_gate_capture(int16_t *pcm, int samples)
+static bool gate_audio(float *gain_state, int16_t *pcm, int samples)
 {
-    if (pcm == NULL || samples <= 0) {
+    if (gain_state == NULL || pcm == NULL || samples <= 0) {
         return false;
     }
 
@@ -162,17 +166,32 @@ bool audio_dsp_gate_capture(int16_t *pcm, int samples)
         sum_abs += (uint32_t)(sample < 0 ? -sample : sample);
     }
     float average = (float)sum_abs / (float)samples;
-    if (average < CAPTURE_GATE_LOW) {
-        memset(pcm, 0, (size_t)samples * sizeof(*pcm));
-        return false;
+    float normalized = (average - GATE_LOW) / (GATE_HIGH - GATE_LOW);
+    if (normalized < 0.0f) normalized = 0.0f;
+    if (normalized > 1.0f) normalized = 1.0f;
+    float target_gain = normalized * normalized * (3.0f - 2.0f * normalized);
+    float coefficient = target_gain > *gain_state ? GATE_ATTACK : GATE_RELEASE;
+    float start_gain = *gain_state;
+    *gain_state += coefficient * (target_gain - *gain_state);
+
+    float gain_delta = *gain_state - start_gain;
+    for (int i = 0; i < samples; i++) {
+        float progress = (float)(i + 1) / (float)samples;
+        pcm[i] = (int16_t)lroundf((float)pcm[i] *
+                                  (start_gain + gain_delta * progress));
     }
 
-    if (average < CAPTURE_GATE_HIGH) {
-        float gain = (average - CAPTURE_GATE_LOW) /
-                     (CAPTURE_GATE_HIGH - CAPTURE_GATE_LOW);
-        for (int i = 0; i < samples; i++) {
-            pcm[i] = (int16_t)lroundf((float)pcm[i] * gain);
-        }
-    }
-    return true;
+    return *gain_state >= 0.01f;
+}
+
+bool audio_dsp_gate_capture(audio_dsp_t *dsp, int16_t *pcm, int samples)
+{
+    return dsp != NULL &&
+           gate_audio(&dsp->capture_gate_gain, pcm, samples);
+}
+
+bool audio_dsp_gate_playback(audio_dsp_t *dsp, int16_t *pcm, int samples)
+{
+    return dsp != NULL &&
+           gate_audio(&dsp->playback_gate_gain, pcm, samples);
 }
