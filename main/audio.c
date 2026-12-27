@@ -348,7 +348,6 @@ static void io_task(void *arg)
     static int16_t mic[NATIVE_FRAME];
     int mic_len = 0;
     bool mic_sql_open = false;
-    bool mic_sql_was_open = false;
     bool adc_error = false;
     TickType_t last_wake = xTaskGetTickCount();
 
@@ -367,12 +366,7 @@ static void io_task(void *arg)
                         ESP_LOGI(TAG, "ADC sampling recovered");
                         adc_error = false;
                     }
-                    bool sql_open = ptt_sql_open();
-                    if (!sql_open && mic_sql_was_open) {
-                        audio_dsp_reset_capture(&s_capture_dsp);
-                    }
-                    mic_sql_was_open = sql_open;
-                    mic_sql_open |= sql_open;
+                    mic_sql_open |= ptt_sql_open();
                     mic[mic_len++] = audio_dsp_process_adc(&s_capture_dsp, raw);
                     if (mic_len == NATIVE_FRAME) {
                         mic_frame_t frame = { .sql_open = mic_sql_open };
@@ -509,19 +503,6 @@ static void tx_task(void *arg)
         atomic_store(&s_local_audio_avg_abs,
                      (uint32_t)((sum_abs + (uint32_t)frame_samples / 2) /
                                 (uint32_t)frame_samples));
-        if (!audio_dsp_gate_capture(&s_capture_dsp, pcm16, frame_samples)) {
-            atomic_store(&s_local_active, false);
-            atomic_store(&s_local_audio_peak, 0);
-            atomic_store(&s_local_audio_avg_abs, 0);
-            if (sending && connected) {
-                int rc = reflector_flush_audio();
-                if (rc < 0) {
-                    ESP_LOGW(TAG, "audio flush failed: %d", rc);
-                }
-            }
-            sending = false;
-            continue;
-        }
         int enc = opus_codec_encode(pcm16, frame_samples, opus, sizeof(opus));
         if (enc > 0) {
             if (ptt_get() || reflector_remote_tx() || !reflector_ready()) {
@@ -622,9 +603,6 @@ static void rx_task(void *arg)
                 last_sequence = item.sequence;
                 int n = opus_codec_decode(item.data, item.len, pcm16, OPUS_FRAME);
                 if (n > 0 && s_running && reflector_ready()) {
-                    if (!audio_dsp_gate_playback(&s_playback_dsp, pcm16, n)) {
-                        continue;
-                    }
                     atomic_fetch_add(&s_remote_frames_decoded, 1);
                     radio_gate_remote_audio(&gate, (uint64_t)(esp_timer_get_time() / 1000));
                     ptt_set(true);

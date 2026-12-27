@@ -87,39 +87,6 @@ int main(void)
     assert(playback.playback_lp_s1 == 0.0f);
     assert(playback.playback_lp_s2 == 0.0f);
 
-    int16_t noise[320];
-    audio_dsp_init(&playback, 16000);
-    for (int i = 0; i < 320; i++) noise[i] = (int16_t)(i & 1 ? 300 : -300);
-    assert(audio_dsp_gate_capture(&playback, noise, 320));
-    assert(playback.capture_gate_gain > 0.3f);
-    for (int i = 0; i < 320; i++) noise[i] = (int16_t)(i & 1 ? 84 : -84);
-    assert(audio_dsp_gate_capture(&playback, noise, 320));
-    assert(playback.capture_gate_gain > 0.0f);
-    bool gate_closed = false;
-    for (int frame = 0; frame < 40; frame++) {
-        for (int i = 0; i < 320; i++) noise[i] = (int16_t)(i & 1 ? 84 : -84);
-        gate_closed = !audio_dsp_gate_capture(&playback, noise, 320);
-        if (gate_closed) break;
-    }
-    assert(gate_closed);
-
-    int16_t voice[320];
-    audio_dsp_reset_capture(&playback);
-    for (int i = 0; i < 320; i++) {
-        voice[i] = (int16_t)lround(4540.0 * sin(2.0 * pi *
-                                                440.0 * i / 16000.0));
-    }
-    assert(audio_dsp_gate_capture(&playback, voice, 320));
-    assert(playback.capture_gate_gain > 0.7f);
-
-    audio_dsp_reset_playback(&playback);
-    for (int i = 0; i < 320; i++) voice[i] = 300;
-    assert(audio_dsp_gate_playback(&playback, voice, 320));
-    assert(playback.playback_gate_gain > 0.3f);
-    for (int i = 0; i < 320; i++) voice[i] = 84;
-    assert(audio_dsp_gate_playback(&playback, voice, 320));
-    assert(playback.playback_gate_gain > 0.0f);
-
     puts("audio DSP tests passed");
     return 0;
 }
