@@ -88,6 +88,9 @@ a 3.4 kHz low-pass, signal limiting, and frame-level noise gating. Low-energy
 frames are suppressed before Opus encoding instead of being transmitted as
 continuous radio noise.
 
+Decoded reflector frames use the same low-energy frame gate before PTT and DAC
+output, preventing quiet/noise-only packets from reaching the radio.
+
 Якщо надходить аудіо від іншого вузла, локальний TX блокується
 (напівдуплекс), поки не прийде `MsgTalkerStop` + flush.
 

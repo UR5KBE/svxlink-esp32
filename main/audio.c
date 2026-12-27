@@ -622,6 +622,9 @@ static void rx_task(void *arg)
                 last_sequence = item.sequence;
                 int n = opus_codec_decode(item.data, item.len, pcm16, OPUS_FRAME);
                 if (n > 0 && s_running && reflector_ready()) {
+                    if (!audio_dsp_gate_capture(pcm16, n)) {
+                        continue;
+                    }
                     atomic_fetch_add(&s_remote_frames_decoded, 1);
                     radio_gate_remote_audio(&gate, (uint64_t)(esp_timer_get_time() / 1000));
                     ptt_set(true);
