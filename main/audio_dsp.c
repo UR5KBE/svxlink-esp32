@@ -29,6 +29,13 @@
 #define PLAYBACK_LP_A2  0.17307075f
 #define PLAYBACK_LIMIT_KNEE 24576.0f
 #define PLAYBACK_LIMIT_RANGE (32767.0f - PLAYBACK_LIMIT_KNEE)
+#define CAPTURE_LP_B0 0.22711796f
+#define CAPTURE_LP_B1 0.45423593f
+#define CAPTURE_LP_B2 0.22711796f
+#define CAPTURE_LP_A1 -0.27666461f
+#define CAPTURE_LP_A2 0.18513647f
+#define CAPTURE_GATE_LOW 180.0f
+#define CAPTURE_GATE_HIGH 500.0f
 
 static float biquad(float input, float b0, float b1, float b2,
                     float a1, float a2, float *s1, float *s2)
@@ -72,6 +79,9 @@ int16_t audio_dsp_process_adc(audio_dsp_t *dsp, int raw_sample)
     float hp = HP_B0 * x + dsp->hp_s1;
     dsp->hp_s1 = HP_B1 * x - HP_A1 * hp + dsp->hp_s2;
     dsp->hp_s2 = HP_B2 * x - HP_A2 * hp;
+    hp = biquad(hp, CAPTURE_LP_B0, CAPTURE_LP_B1,
+                CAPTURE_LP_B2, CAPTURE_LP_A1, CAPTURE_LP_A2,
+                &dsp->capture_lp_s1, &dsp->capture_lp_s2);
 
     float magnitude = fabsf(hp);
     float target_gain = magnitude > PCM_LIMIT ? PCM_LIMIT / magnitude : 1.0f;
@@ -124,4 +134,45 @@ void audio_dsp_reset_playback(audio_dsp_t *dsp)
     dsp->playback_hp_s2 = 0.0f;
     dsp->playback_lp_s1 = 0.0f;
     dsp->playback_lp_s2 = 0.0f;
+}
+
+void audio_dsp_reset_capture(audio_dsp_t *dsp)
+{
+    if (dsp == NULL) {
+        return;
+    }
+    dsp->dc_state = 0.0f;
+    dsp->initialized = 0;
+    dsp->hp_s1 = 0.0f;
+    dsp->hp_s2 = 0.0f;
+    dsp->capture_lp_s1 = 0.0f;
+    dsp->capture_lp_s2 = 0.0f;
+    dsp->limiter_gain = 1.0f;
+}
+
+bool audio_dsp_gate_capture(int16_t *pcm, int samples)
+{
+    if (pcm == NULL || samples <= 0) {
+        return false;
+    }
+
+    uint64_t sum_abs = 0;
+    for (int i = 0; i < samples; i++) {
+        int32_t sample = pcm[i];
+        sum_abs += (uint32_t)(sample < 0 ? -sample : sample);
+    }
+    float average = (float)sum_abs / (float)samples;
+    if (average < CAPTURE_GATE_LOW) {
+        memset(pcm, 0, (size_t)samples * sizeof(*pcm));
+        return false;
+    }
+
+    if (average < CAPTURE_GATE_HIGH) {
+        float gain = (average - CAPTURE_GATE_LOW) /
+                     (CAPTURE_GATE_HIGH - CAPTURE_GATE_LOW);
+        for (int i = 0; i < samples; i++) {
+            pcm[i] = (int16_t)lroundf((float)pcm[i] * gain);
+        }
+    }
+    return true;
 }

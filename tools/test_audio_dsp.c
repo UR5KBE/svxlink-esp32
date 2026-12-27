@@ -87,6 +87,18 @@ int main(void)
     assert(playback.playback_lp_s1 == 0.0f);
     assert(playback.playback_lp_s2 == 0.0f);
 
+    int16_t noise[320];
+    for (int i = 0; i < 320; i++) noise[i] = (int16_t)(i & 1 ? 84 : -84);
+    assert(!audio_dsp_gate_capture(noise, 320));
+    for (int i = 0; i < 320; i++) assert(noise[i] == 0);
+
+    int16_t voice[320];
+    for (int i = 0; i < 320; i++) {
+        voice[i] = (int16_t)lround(4540.0 * sin(2.0 * pi *
+                                                440.0 * i / 16000.0));
+    }
+    assert(audio_dsp_gate_capture(voice, 320));
+
     puts("audio DSP tests passed");
     return 0;
 }

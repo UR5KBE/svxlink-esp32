@@ -9,7 +9,7 @@ uses [Semantic Versioning](https://semver.org/).
 First functional bring-up release. Built and booted on an ESP32-D0WD-V3
 (4 MB flash) with the `kv4p_v1` profile.
 
-### Current test firmware: 0.2.0-test16
+### Current test firmware: 0.2.0-test17
 
 * Split SvxReflector TCP/UDP framing into a standalone, host-tested module.
 * Serialize connection restarts through the reflector task and protect shared
@@ -24,6 +24,8 @@ First functional bring-up release. Built and booted on an ESP32-D0WD-V3
   larger playback queue to reduce intermittent receiver dropouts.
 * Improve reflector-to-radio voice with a 120 Hz high-pass, 3.8 kHz low-pass,
   softer peak control, and low-level dithering for the 8-bit DAC.
+* Add radio-input low-pass filtering and a frame-level noise gate to suppress
+  noise transmitted from the radio ADC while keeping voiced frames.
 
 ### Added
 

@@ -3,6 +3,7 @@
  */
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 
 typedef struct {
@@ -11,6 +12,8 @@ typedef struct {
     float hp_s1;
     float hp_s2;
     float limiter_gain;
+    float capture_lp_s1;
+    float capture_lp_s2;
     float playback_hp_s1;
     float playback_hp_s2;
     float playback_lp_s1;
@@ -23,3 +26,5 @@ int16_t audio_dsp_process_adc(audio_dsp_t *dsp, int raw_sample);
 void audio_dsp_process_playback(audio_dsp_t *dsp, int16_t *pcm, int samples,
                                 int volume);
 void audio_dsp_reset_playback(audio_dsp_t *dsp);
+void audio_dsp_reset_capture(audio_dsp_t *dsp);
+bool audio_dsp_gate_capture(int16_t *pcm, int samples);
